@@ -122,6 +122,9 @@ dependencies {
     // Glide
     implementation(libs.glide)
     ksp(libs.ksp)
+    
+    implementation("com.google.genai:google-genai-kotlin:2.7.0")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
 
     // Firebase
     // implementation(libs.firebase)
