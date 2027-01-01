@@ -1399,7 +1399,6 @@ private fun SceneryArtworkWithTrail(
 ) {
     val infinite = rememberInfiniteTransition(label = "atmosphericScenery")
 
-    // Continuous 0..1 cyclic clocks for ambient weather, birds, wind, waves & sunrays
     val slowCycle by infinite.animateFloat(
         initialValue = 0f,
         targetValue = 1f,
@@ -1447,11 +1446,14 @@ private fun SceneryArtworkWithTrail(
             val offsetX = (viewW - drawnW) / 2f
             val offsetY = (viewH - drawnH) / 2f
 
-            // 1. World-specific living weather & wildlife animations
             when (world.index) {
                 0 -> drawSeaToSummitAtmosphere(
                     w = viewW,
                     h = viewH,
+                    offsetX = offsetX,
+                    offsetY = offsetY,
+                    drawnW = drawnW,
+                    drawnH = drawnH,
                     slow = slowCycle,
                     medium = mediumCycle,
                     fast = fastCycle,
@@ -1475,7 +1477,6 @@ private fun SceneryArtworkWithTrail(
                 )
             }
 
-            // 2. Trail & Live Climber Marker locked to ContentScale.Crop coordinates
             val points = world.normalizedPath.map { (nx, ny) ->
                 Offset(offsetX + nx * drawnW, offsetY + ny * drawnH)
             }
@@ -1491,12 +1492,16 @@ private fun SceneryArtworkWithTrail(
 }
 
 /**
- * World 1 (Sea to Summit): Diagonal golden sunshine rays, rolling ocean bay waves,
- * drifting valley clouds/mist, gentle wind ribbons, and soaring alpine birds.
+ * World 1 (Sea to Summit): Diagonal golden sunshine rays, rolling ocean bay waves
+ * strictly confined inside the bay water, drifting valley mist, gentle wind ribbons, and birds.
  */
 private fun DrawScope.drawSeaToSummitAtmosphere(
     w: Float,
     h: Float,
+    offsetX: Float,
+    offsetY: Float,
+    drawnW: Float,
+    drawnH: Float,
     slow: Float,
     medium: Float,
     fast: Float,
@@ -1524,20 +1529,27 @@ private fun DrawScope.drawSeaToSummitAtmosphere(
         )
     }
 
-    // Coastal Ocean Bay Waves & Shoreline Foam Ripples (Top-Left Bay)
-    for (waveIdx in 0..5) {
-        val wavePhase = (medium + waveIdx * 0.16f) % 1f
-        val alpha = sin(wavePhase * PI.toFloat()).coerceIn(0f, 1f) * 0.38f
-        val wx = w * (0.06f + waveIdx * 0.045f + wavePhase * 0.035f)
-        val wy = h * (0.14f + waveIdx * 0.055f + wavePhase * 0.025f)
+    // Coastal Ocean Bay Waves locked strictly inside the water area (never crossing onto land)
+    val bayAnchors = listOf(
+        0.04f to 0.16f,
+        0.10f to 0.21f,
+        0.16f to 0.15f,
+        0.19f to 0.25f,
+        0.08f to 0.29f
+    )
+    bayAnchors.forEachIndexed { idx, (ax, ay) ->
+        val wavePhase = (medium + idx * 0.20f) % 1f
+        val alpha = sin(wavePhase * PI.toFloat()).coerceIn(0f, 1f) * 0.34f
+        val wx = offsetX + (ax + wavePhase * 0.022f) * drawnW
+        val wy = offsetY + (ay + wavePhase * 0.014f) * drawnH
         drawArc(
-            color = Color.White.copy(alpha = alpha),
-            startAngle = 15f,
-            sweepAngle = 70f,
+            color = Color(0xFFE0F2FE).copy(alpha = alpha),
+            startAngle = 12f,
+            sweepAngle = 62f,
             useCenter = false,
             topLeft = Offset(wx, wy),
-            size = Size(w * 0.12f, h * 0.06f),
-            style = Stroke(width = 2.2f, cap = StrokeCap.Round)
+            size = Size(drawnW * 0.075f, drawnH * 0.038f),
+            style = Stroke(width = 2f, cap = StrokeCap.Round)
         )
     }
 
@@ -1609,14 +1621,10 @@ private fun DrawScope.drawSeaToSummitAtmosphere(
     drawCircle(
         color = Color(0x33FEF08A),
         radius = 18f * pulse,
-        center = Offset(w * 0.771f, h * 0.132f)
+        center = Offset(offsetX + 0.771f * drawnW, offsetY + 0.132f * drawnH)
     )
 }
 
-/**
- * World 2 (Night Climb): High-altitude diagonal snowstorm blizzard,
- * howling icy wind gusts, twinkling stars, and drifting cloud layers.
- */
 private fun DrawScope.drawNightClimbAtmosphere(
     w: Float,
     h: Float,
@@ -1625,7 +1633,6 @@ private fun DrawScope.drawNightClimbAtmosphere(
     fast: Float,
     pulse: Float
 ) {
-    // Twinkling High-Altitude Stars
     val starPoints = listOf(
         0.12f to 0.12f, 0.22f to 0.08f, 0.35f to 0.15f, 0.48f to 0.09f,
         0.72f to 0.11f, 0.88f to 0.18f, 0.16f to 0.24f, 0.54f to 0.22f
@@ -1639,7 +1646,6 @@ private fun DrawScope.drawNightClimbAtmosphere(
         )
     }
 
-    // Drifting Moonlit Cloud Banks below the Ridge
     for (c in 0..2) {
         val cx = ((slow * 1.4f + c * 0.35f) % 1.4f - 0.2f) * w
         val cy = h * (0.48f + c * 0.14f)
@@ -1654,7 +1660,6 @@ private fun DrawScope.drawNightClimbAtmosphere(
         )
     }
 
-    // Howling Diagonal Wind Gust Streaks
     for (g in 0..4) {
         val gustT = (fast * 1.35f + g * 0.21f) % 1f
         val gx = (1.15f - gustT * 1.35f) * w
@@ -1669,7 +1674,6 @@ private fun DrawScope.drawNightClimbAtmosphere(
         )
     }
 
-    // Active Snowstorm Particles (55 wind-driven snowflakes across two depth layers)
     val snowRng = Random(42L)
     for (i in 0 until 55) {
         val baseX = snowRng.nextFloat()
@@ -1679,7 +1683,6 @@ private fun DrawScope.drawNightClimbAtmosphere(
 
         val progressT = (fast * speedMult + baseY) % 1f
         val sy = progressT * h
-        // Strong diagonal wind drift from right to left
         val sx = ((baseX - progressT * 0.38f + sin(progressT * 4f * PI.toFloat() + i) * 0.025f) % 1f + 1f) % 1f * w
 
         drawCircle(
@@ -1689,7 +1692,6 @@ private fun DrawScope.drawNightClimbAtmosphere(
         )
     }
 
-    // Subtle Moonlight Halo
     drawCircle(
         color = Color(0x1AE0E7FF),
         radius = 34f * pulse,
@@ -1697,10 +1699,6 @@ private fun DrawScope.drawNightClimbAtmosphere(
     )
 }
 
-/**
- * World 3 (Golden Ridge): Radiant golden-hour sunshine rays, warm amber wind currents,
- * drifting sunset clouds, and high-altitude birds gliding across the summit.
- */
 private fun DrawScope.drawGoldenRidgeAtmosphere(
     w: Float,
     h: Float,
@@ -1709,7 +1707,6 @@ private fun DrawScope.drawGoldenRidgeAtmosphere(
     fast: Float,
     pulse: Float
 ) {
-    // Radiant Golden Sunshine Beams from Left Horizon & Summit
     val sunCenter = Offset(w * 0.16f, h * 0.36f)
     drawCircle(
         brush = Brush.radialGradient(
@@ -1737,7 +1734,6 @@ private fun DrawScope.drawGoldenRidgeAtmosphere(
         )
     }
 
-    // Drifting Warm Sunset Clouds
     for (c in 0..2) {
         val cx = ((slow * 1.3f + c * 0.34f) % 1.35f - 0.18f) * w
         val cy = h * (0.38f + c * 0.16f)
@@ -1752,7 +1748,6 @@ private fun DrawScope.drawGoldenRidgeAtmosphere(
         )
     }
 
-    // Warm Golden Wind Currents Sweeping Up the Ridge
     for (i in 0..3) {
         val windT = (fast + i * 0.26f) % 1f
         val startX = (-0.10f + windT * 1.2f) * w
@@ -1774,7 +1769,6 @@ private fun DrawScope.drawGoldenRidgeAtmosphere(
         )
     }
 
-    // High-Altitude Birds Gliding in Golden Light
     val birds = listOf(
         Triple(0.10f, 0.24f, 0.95f),
         Triple(0.15f, 0.21f, 0.80f),
