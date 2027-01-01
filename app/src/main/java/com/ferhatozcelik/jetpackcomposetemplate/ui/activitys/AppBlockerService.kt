@@ -46,6 +46,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.graphics.drawable.toBitmap
+import androidx.core.view.WindowCompat
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -568,6 +569,7 @@ class GatekeeperActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        WindowCompat.setDecorFitsSystemWindows(window, false)
         applyIntentExtras(intent)
 
         setContent {
@@ -654,7 +656,6 @@ private fun GatekeeperScreen(
         mutableStateOf(listOf(false to initialPrompt))
     }
 
-    // Upgrade the expired-pass opening line dynamically with Gemini's contextual callback
     LaunchedEffect(sessionNonce, isExpiredPass) {
         if (isExpiredPass) {
             val mins = GatekeeperEngine.getLastGrantedMinutes(targetPkg)
@@ -699,13 +700,16 @@ private fun GatekeeperScreen(
         Box(modifier = Modifier.fillMaxSize()) {
             GeminiAuraBackground(isExpiredPass = isExpiredPass, isGranted = grantedMinutes != null)
 
+            // Outer column uses ONLY statusBarsPadding() — never imePadding() — so the header stays locked at top
             Column(
                 modifier = Modifier
                     .fillMaxSize()
                     .statusBarsPadding()
-                    .imePadding()
-                    .padding(horizontal = 20.dp, vertical = 16.dp)
+                    .padding(horizontal = 20.dp)
             ) {
+                Spacer(Modifier.height(14.dp))
+
+                // Pinned Top Header Card
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -799,11 +803,13 @@ private fun GatekeeperScreen(
                     }
                 }
 
-                Spacer(Modifier.height(14.dp))
+                Spacer(Modifier.height(12.dp))
 
+                // Flexible Chat Area shrinks smoothly above keyboard while keeping top header fixed
                 LazyColumn(
                     state = listState,
                     modifier = Modifier.weight(1f),
+                    contentPadding = PaddingValues(vertical = 4.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     itemsIndexed(messages) { _, (isUser, text) ->
@@ -827,88 +833,95 @@ private fun GatekeeperScreen(
                     }
                 }
 
-                Spacer(Modifier.height(12.dp))
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
+                // Only the bottom composer dock rides above the IME keyboard
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .navigationBarsPadding()
+                        .imePadding()
+                        .padding(top = 8.dp, bottom = 10.dp)
                 ) {
-                    OutlinedTextField(
-                        value = input,
-                        onValueChange = { input = it },
-                        placeholder = {
-                            Text(
-                                if (isExpiredPass) "Done, or need another minute?" else "State your specific reason...",
-                                color = Color(0xFF94A3B8)
-                            )
-                        },
-                        modifier = Modifier.weight(1f),
-                        enabled = !loading && grantedMinutes == null,
-                        shape = RoundedCornerShape(18.dp),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedTextColor = Color.White,
-                            unfocusedTextColor = Color.White,
-                            focusedBorderColor = Color(0xFFA78BFA),
-                            unfocusedBorderColor = Color(0x4D64748B),
-                            focusedContainerColor = Color(0xCC111625),
-                            unfocusedContainerColor = Color(0xB3111625)
-                        )
-                    )
-                    Spacer(Modifier.width(10.dp))
-                    Button(
-                        enabled = !loading && grantedMinutes == null && input.isNotBlank(),
-                        shape = RoundedCornerShape(18.dp),
-                        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = Color(0xFF6366F1)
-                        ),
-                        onClick = {
-                            val userMsg = input.trim()
-                            input = ""
-                            val updated = messages + (true to userMsg)
-                            messages = updated
-                            loading = true
-
-                            val transcript = updated.joinToString("\n") { (u, m) ->
-                                if (u) "Kartik: $m" else "Threshold: $m"
-                            }
-
-                            scope.launch {
-                                val reply = GatekeeperEngine.evaluateIntent(
-                                    ctx,
-                                    appName,
-                                    userMsg,
-                                    transcript
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        OutlinedTextField(
+                            value = input,
+                            onValueChange = { input = it },
+                            placeholder = {
+                                Text(
+                                    if (isExpiredPass) "Done, or need another minute?" else "State your specific reason...",
+                                    color = Color(0xFF94A3B8)
                                 )
-                                loading = false
-                                messages = messages + (false to reply.message)
-                                if (reply.unlocked) {
-                                    GatekeeperEngine.grantUnlock(
-                                        targetPkg,
+                            },
+                            modifier = Modifier.weight(1f),
+                            enabled = !loading && grantedMinutes == null,
+                            shape = RoundedCornerShape(18.dp),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedTextColor = Color.White,
+                                unfocusedTextColor = Color.White,
+                                focusedBorderColor = Color(0xFFA78BFA),
+                                unfocusedBorderColor = Color(0x4D64748B),
+                                focusedContainerColor = Color(0xCC111625),
+                                unfocusedContainerColor = Color(0xB3111625)
+                            )
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        Button(
+                            enabled = !loading && grantedMinutes == null && input.isNotBlank(),
+                            shape = RoundedCornerShape(18.dp),
+                            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = Color(0xFF6366F1)
+                            ),
+                            onClick = {
+                                val userMsg = input.trim()
+                                input = ""
+                                val updated = messages + (true to userMsg)
+                                messages = updated
+                                loading = true
+
+                                val transcript = updated.joinToString("\n") { (u, m) ->
+                                    if (u) "Kartik: $m" else "Threshold: $m"
+                                }
+
+                                scope.launch {
+                                    val reply = GatekeeperEngine.evaluateIntent(
+                                        ctx,
                                         appName,
-                                        reply.grantMinutes,
-                                        userMsg
+                                        userMsg,
+                                        transcript
                                     )
-                                    grantedMinutes = reply.grantMinutes
+                                    loading = false
+                                    messages = messages + (false to reply.message)
+                                    if (reply.unlocked) {
+                                        GatekeeperEngine.grantUnlock(
+                                            targetPkg,
+                                            appName,
+                                            reply.grantMinutes,
+                                            userMsg
+                                        )
+                                        grantedMinutes = reply.grantMinutes
+                                    }
                                 }
                             }
+                        ) {
+                            Text("Ask", fontWeight = FontWeight.Bold)
                         }
-                    ) {
-                        Text("Ask", fontWeight = FontWeight.Bold)
                     }
-                }
 
-                TextButton(
-                    onClick = { onDismissHome() },
-                    modifier = Modifier
-                        .align(Alignment.CenterHorizontally)
-                        .padding(top = 4.dp)
-                ) {
-                    Text(
-                        text = "Never mind, go back to studying",
-                        color = Color(0xFFCBD5E1),
-                        fontWeight = FontWeight.Medium
-                    )
+                    TextButton(
+                        onClick = { onDismissHome() },
+                        modifier = Modifier
+                            .align(Alignment.CenterHorizontally)
+                            .padding(top = 2.dp)
+                    ) {
+                        Text(
+                            text = "Never mind, go back to studying",
+                            color = Color(0xFFCBD5E1),
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
                 }
             }
         }
