@@ -69,6 +69,7 @@ import java.util.Random
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        WindowCompat.setDecorFitsSystemWindows(window, false)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             overrideActivityTransition(
                 OVERRIDE_TRANSITION_OPEN,
@@ -466,7 +467,6 @@ private fun ThresholdDashboardApp() {
         BackHandler { isFullScreen = false }
     }
 
-    // Fluid iOS-style spring morph between Dashboard and Full-Screen Scenery
     AnimatedContent(
         targetState = isFullScreen,
         transitionSpec = {
@@ -510,11 +510,11 @@ private fun ThresholdDashboardApp() {
                 modifier = Modifier.fillMaxSize(),
                 color = Color(0xFF06080E)
             ) {
+                // Pinned top header & navigation bar; only child scrollable tabs absorb IME padding
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
                         .statusBarsPadding()
-                        .navigationBarsPadding()
                 ) {
                     Row(
                         modifier = Modifier
@@ -613,7 +613,6 @@ private fun ThresholdDashboardApp() {
                         }
                     }
 
-                    // iOS Segmented Control with Spring-Animated Sliding Pill
                     IosSlidingSegmentedBar(
                         items = listOf("Focus Ascent", "Blocked Apps", "AI Memory"),
                         selectedIndex = selectedTab,
@@ -625,6 +624,7 @@ private fun ThresholdDashboardApp() {
 
                     AnimatedContent(
                         targetState = selectedTab,
+                        modifier = Modifier.weight(1f),
                         transitionSpec = {
                             val dir = if (targetState > initialState) 1 else -1
                             (slideInHorizontally(
@@ -734,7 +734,6 @@ private fun IosSlidingSegmentedBar(
             label = "pillOffset"
         )
 
-        // Sliding Glass Capsule
         Box(
             modifier = Modifier
                 .offset(x = indicatorOffset)
@@ -902,7 +901,6 @@ private fun FullScreenFocusView(
             )
         }
 
-        // Tiny Cross ('✕') in the Upper-Right Corner
         Box(
             modifier = Modifier
                 .align(Alignment.TopEnd)
@@ -1024,7 +1022,6 @@ private fun FocusAscentTab(
     val targetProgress = ((totalFocusSeconds - worldStartSec).coerceIn(0L, FocusJourneyStore.SECONDS_PER_WORLD)
         .toFloat() / FocusJourneyStore.SECONDS_PER_WORLD.toFloat()).coerceIn(0f, 1f)
 
-    // Smoothly eases every second & when switching worlds
     val smoothProgress by animateFloatAsState(
         targetValue = targetProgress,
         animationSpec = tween(durationMillis = 900, easing = FastOutSlowInEasing),
@@ -1039,7 +1036,9 @@ private fun FocusAscentTab(
     val formattedClock = String.format(Locale.getDefault(), "%02d:%02d", mins, secs)
 
     LazyColumn(
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier
+            .fillMaxSize()
+            .navigationBarsPadding(),
         contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
@@ -1100,7 +1099,6 @@ private fun FocusAscentTab(
                     .clip(RoundedCornerShape(28.dp))
                     .border(1.dp, Color(0xFF28354F), RoundedCornerShape(28.dp))
             ) {
-                // Smooth cross-fade when switching between Peak 1, Peak 2, and Summit
                 Crossfade(
                     targetState = world,
                     animationSpec = tween(durationMillis = 480, easing = FastOutSlowInEasing),
@@ -1505,6 +1503,8 @@ private fun BlockedAppsTab(
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .navigationBarsPadding()
+            .imePadding()
             .padding(horizontal = 20.dp)
     ) {
         OutlinedTextField(
@@ -1609,6 +1609,8 @@ private fun AiMemoryTab(
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
+            .navigationBarsPadding()
+            .imePadding()
             .padding(horizontal = 20.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
         contentPadding = PaddingValues(top = 8.dp, bottom = 28.dp)
