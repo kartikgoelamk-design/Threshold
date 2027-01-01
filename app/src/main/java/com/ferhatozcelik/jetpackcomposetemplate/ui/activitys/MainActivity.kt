@@ -112,10 +112,6 @@ private object FocusJourneyStore {
             .apply()
     }
 
-    /**
-     * Reconciles background elapsed time so the timer & altitude keep climbing accurately
-     * even when the screen is off or the app is in the background.
-     */
     fun syncBackgroundElapsed(ctx: Context): Triple<Boolean, Int, Long> {
         val prefs = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val running = prefs.getBoolean(KEY_TIMER_RUNNING, false)
@@ -170,19 +166,21 @@ private val SCENERY_WORLDS = listOf(
         trailColor = Color(0xFFFDE047),
         milestones = listOf(
             WorldMilestone(0, "RIVER MOUTH", 0.0f),
-            WorldMilestone(340, "EMERALD BASIN", 0.30f),
-            WorldMilestone(1850, "TIMBER RIDGE", 0.66f),
+            WorldMilestone(340, "LOWER LAKE", 0.30f),
+            WorldMilestone(1850, "WEST RIDGE", 0.66f),
             WorldMilestone(2960, "PEAK 1", 1.0f)
         ),
-        // Aligned directly along River Mouth -> Emerald Basin -> Timber Ridge -> Peak 1
         normalizedPath = listOf(
-            0.220f to 0.505f,
-            0.245f to 0.650f,
-            0.325f to 0.885f,
-            0.460f to 0.780f,
-            0.555f to 0.545f,
-            0.680f to 0.340f,
-            0.808f to 0.145f
+            0.174f to 0.456f,
+            0.258f to 0.525f,
+            0.150f to 0.635f,
+            0.285f to 0.775f,
+            0.405f to 0.735f,
+            0.535f to 0.625f,
+            0.530f to 0.555f,
+            0.660f to 0.400f,
+            0.755f to 0.300f,
+            0.771f to 0.132f
         )
     ),
     SceneryWorld(
@@ -197,7 +195,6 @@ private val SCENERY_WORLDS = listOf(
             WorldMilestone(4480, "FROST PASS", 0.68f),
             WorldMilestone(5230, "PEAK 2", 1.0f)
         ),
-        // Aligned along Cloudline Camp -> Starlight Ledge -> Frost Pass -> Peak 2
         normalizedPath = listOf(
             0.275f to 0.865f,
             0.435f to 0.840f,
@@ -220,7 +217,6 @@ private val SCENERY_WORLDS = listOf(
             WorldMilestone(7140, "SKYWARD SPINE", 0.68f),
             WorldMilestone(8163, "SUMMIT", 1.0f)
         ),
-        // Aligned along Sunset Col -> Amber Crest -> Skyward Spine -> Summit
         normalizedPath = listOf(
             0.315f to 0.845f,
             0.455f to 0.805f,
@@ -238,9 +234,6 @@ private data class InstalledAppItem(
     val label: String
 )
 
-/**
- * Computes continuous, meter-by-meter altitude interpolated smoothly between waypoints.
- */
 private fun computeContinuousAltitude(world: SceneryWorld, progressInWorld: Float): Int {
     val p = progressInWorld.coerceIn(0f, 1f)
     val ms = world.milestones
@@ -272,7 +265,6 @@ private fun ThresholdDashboardApp() {
     var isFullScreen by remember { mutableStateOf(false) }
     var serviceEnabled by remember { mutableStateOf(isAccessibilityServiceEnabled(ctx)) }
 
-    // Sync initial state (including any elapsed time while app was closed/backgrounded)
     val initialSync = remember { FocusJourneyStore.syncBackgroundElapsed(ctx) }
     var isTimerRunning by remember { mutableStateOf(initialSync.first) }
     var sessionRemainingSec by remember { mutableIntStateOf(initialSync.second) }
@@ -282,7 +274,6 @@ private fun ThresholdDashboardApp() {
     var presetMinutes by remember { mutableIntStateOf(FocusJourneyStore.getPresetMinutes(ctx)) }
     var brownNoiseEnabled by remember { mutableStateOf(false) }
 
-    // Gatekeeper config state
     var apiKey by remember { mutableStateOf(GatekeeperEngine.getApiKey(ctx)) }
     var goalText by remember { mutableStateOf(GatekeeperEngine.getGoal(ctx)) }
     var strictness by remember { mutableStateOf(GatekeeperEngine.getStrictness(ctx)) }
@@ -291,7 +282,6 @@ private fun ThresholdDashboardApp() {
     var searchQuery by remember { mutableStateOf("") }
     var savedBanner by remember { mutableStateOf(false) }
 
-    // Immersive system bars toggle when entering/exiting full screen
     LaunchedEffect(isFullScreen) {
         val window = (view.context as? Activity)?.window ?: return@LaunchedEffect
         val controller = WindowCompat.getInsetsController(window, view)
@@ -304,7 +294,6 @@ private fun ThresholdDashboardApp() {
         }
     }
 
-    // Reconcile background timer & accessibility status on every resume
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
@@ -328,7 +317,6 @@ private fun ThresholdDashboardApp() {
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    // Load installed launchable apps asynchronously
     LaunchedEffect(Unit) {
         installedApps = withContext(Dispatchers.IO) {
             val pm = ctx.packageManager
@@ -347,7 +335,6 @@ private fun ThresholdDashboardApp() {
         }
     }
 
-    // Foreground 1-second ticker that also checkpoints state for background resilience
     LaunchedEffect(isTimerRunning) {
         while (isTimerRunning && sessionRemainingSec > 0) {
             delay(1000L)
@@ -369,7 +356,6 @@ private fun ThresholdDashboardApp() {
         }
     }
 
-    // Procedural warm brown-noise soundscape while focusing
     LaunchedEffect(isTimerRunning, brownNoiseEnabled) {
         if (!isTimerRunning || !brownNoiseEnabled) return@LaunchedEffect
         withContext(Dispatchers.IO) {
@@ -426,7 +412,6 @@ private fun ThresholdDashboardApp() {
 
     val unlockedWorldMax = (totalFocusSeconds / FocusJourneyStore.SECONDS_PER_WORLD).toInt().coerceIn(0, 2)
 
-    // FULL-SCREEN IMMERSIVE VIEW
     if (isFullScreen) {
         BackHandler { isFullScreen = false }
         FullScreenFocusView(
@@ -451,7 +436,6 @@ private fun ThresholdDashboardApp() {
         return
     }
 
-    // STANDARD DASHBOARD VIEW
     Surface(
         modifier = Modifier.fillMaxSize(),
         color = Color(0xFF06080E)
@@ -692,7 +676,6 @@ private fun FullScreenFocusView(
             modifier = Modifier.fillMaxSize()
         )
 
-        // Subtle readability gradient behind top-left HUD
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -705,7 +688,6 @@ private fun FullScreenFocusView(
                 )
         )
 
-        // Top-Left Faye-Style Editorial Timer & Live Continuous Altitude HUD
         Column(
             modifier = Modifier
                 .align(Alignment.TopStart)
@@ -728,7 +710,6 @@ private fun FullScreenFocusView(
 
             Spacer(Modifier.height(8.dp))
 
-            // 4-segment milestone progress bar
             Row(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier.width(240.dp)
@@ -796,7 +777,6 @@ private fun FullScreenFocusView(
             )
         }
 
-        // Minimal Bottom Controls in Full-Screen
         Row(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
@@ -886,7 +866,6 @@ private fun FocusAscentTab(
         contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // 3 Progressive World Selector Strip
         item {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -930,7 +909,6 @@ private fun FocusAscentTab(
             }
         }
 
-        // Main Illustrated Scenery Card with Live Altitude Meter & Full-Screen Trigger
         item {
             Box(
                 modifier = Modifier
@@ -958,7 +936,6 @@ private fun FocusAscentTab(
                         )
                 )
 
-                // Top-left Editorial Timer & Continuous Live Altitude HUD
                 Column(
                     modifier = Modifier
                         .align(Alignment.TopStart)
@@ -1027,7 +1004,6 @@ private fun FocusAscentTab(
                     )
                 }
 
-                // Top-Right Controls: Brown Noise + Full-Screen Button
                 Row(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
@@ -1071,7 +1047,6 @@ private fun FocusAscentTab(
                     }
                 }
 
-                // Bottom Timer Controls Dock
                 Row(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
@@ -1140,7 +1115,6 @@ private fun FocusAscentTab(
             }
         }
 
-        // Landmark Checkpoints Card
         item {
             Surface(
                 modifier = Modifier.fillMaxWidth(),
@@ -1211,19 +1185,31 @@ private fun SceneryArtworkWithTrail(
         animationSpec = infiniteRepeatable(tween(1400, easing = FastOutSlowInEasing), RepeatMode.Reverse),
         label = "pulse"
     )
+    val painter = painterResource(id = world.drawableRes)
 
     Box(modifier = modifier) {
         Image(
-            painter = painterResource(id = world.drawableRes),
+            painter = painter,
             contentDescription = world.name,
             contentScale = ContentScale.Crop,
             modifier = Modifier.fillMaxSize()
         )
 
         Canvas(modifier = Modifier.fillMaxSize()) {
-            val w = size.width
-            val h = size.height
-            val points = world.normalizedPath.map { (nx, ny) -> Offset(w * nx, h * ny) }
+            val viewW = size.width
+            val viewH = size.height
+            val srcW = painter.intrinsicSize.width.takeIf { it > 0f } ?: 16f
+            val srcH = painter.intrinsicSize.height.takeIf { it > 0f } ?: 9f
+
+            val scale = maxOf(viewW / srcW, viewH / srcH)
+            val drawnW = srcW * scale
+            val drawnH = srcH * scale
+            val offsetX = (viewW - drawnW) / 2f
+            val offsetY = (viewH - drawnH) / 2f
+
+            val points = world.normalizedPath.map { (nx, ny) ->
+                Offset(offsetX + nx * drawnW, offsetY + ny * drawnH)
+            }
             drawActiveClimbOverlay(
                 points = points,
                 progress = progress,
@@ -1249,7 +1235,6 @@ private fun DrawScope.drawActiveClimbOverlay(
     val fullSegs = exactPos.toInt().coerceAtMost(totalSegments - 1)
     val segFraction = exactPos - fullSegs
 
-    // Glowing completed portion of the trail
     for (i in 0 until fullSegs) {
         drawLine(
             color = trailColor,
@@ -1277,7 +1262,6 @@ private fun DrawScope.drawActiveClimbOverlay(
         )
     }
 
-    // Glowing live climber position marker
     drawCircle(
         color = trailColor.copy(alpha = if (isRunning) 0.42f else 0.25f),
         radius = 22f * (if (isRunning) pulse else 1f),
