@@ -1,17 +1,18 @@
 package com.ferhatozcelik.jetpackcomposetemplate.ui.activitys
 
 import android.accessibilityservice.AccessibilityServiceInfo
+import android.app.Activity
 import android.content.Context
 import android.content.Intent
-import android.graphics.Paint
-import android.graphics.Typeface
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
 import android.os.Bundle
+import android.os.SystemClock
 import android.provider.Settings
 import android.view.accessibility.AccessibilityManager
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.*
@@ -32,29 +33,32 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.graphics.drawable.toBitmap
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import com.ferhatozcelik.jetpackcomposetemplate.R
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
+import java.text.NumberFormat
 import java.util.Locale
 import java.util.Random
-import kotlin.math.cos
-import kotlin.math.sin
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -70,6 +74,9 @@ private object FocusJourneyStore {
     private const val KEY_TOTAL_FOCUS_SEC = "total_focus_seconds"
     private const val KEY_SELECTED_WORLD = "selected_world_index"
     private const val KEY_SESSION_PRESET_MIN = "session_preset_minutes"
+    private const val KEY_TIMER_RUNNING = "timer_is_running"
+    private const val KEY_LAST_TICK_ELAPSED = "timer_last_tick_elapsed"
+    private const val KEY_SESSION_REMAINING = "timer_session_remaining_sec"
 
     const val SECONDS_PER_WORLD = 12 * 3600L // 12 hours per world
 
@@ -96,10 +103,50 @@ private object FocusJourneyStore {
     fun setPresetMinutes(ctx: Context, mins: Int) {
         ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putInt(KEY_SESSION_PRESET_MIN, mins).apply()
     }
+
+    fun saveTimerState(ctx: Context, running: Boolean, remainingSec: Int) {
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putBoolean(KEY_TIMER_RUNNING, running)
+            .putInt(KEY_SESSION_REMAINING, remainingSec)
+            .putLong(KEY_LAST_TICK_ELAPSED, SystemClock.elapsedRealtime())
+            .apply()
+    }
+
+    /**
+     * Reconciles background elapsed time so the timer & altitude keep climbing accurately
+     * even when the screen is off or the app is in the background.
+     */
+    fun syncBackgroundElapsed(ctx: Context): Triple<Boolean, Int, Long> {
+        val prefs = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val running = prefs.getBoolean(KEY_TIMER_RUNNING, false)
+        val defaultRem = getPresetMinutes(ctx) * 60
+        var remaining = prefs.getInt(KEY_SESSION_REMAINING, defaultRem)
+        var totalFocus = getTotalFocusSeconds(ctx)
+
+        if (running) {
+            val lastElapsed = prefs.getLong(KEY_LAST_TICK_ELAPSED, SystemClock.elapsedRealtime())
+            val nowElapsed = SystemClock.elapsedRealtime()
+            val deltaSec = ((nowElapsed - lastElapsed) / 1000L).coerceAtLeast(0L)
+
+            if (deltaSec > 0L) {
+                val creditedSec = deltaSec.coerceAtMost(remaining.toLong())
+                totalFocus = addFocusSeconds(ctx, creditedSec)
+                remaining = (remaining - creditedSec.toInt()).coerceAtLeast(0)
+
+                val stillRunning = remaining > 0
+                if (!stillRunning) {
+                    remaining = defaultRem
+                }
+                saveTimerState(ctx, stillRunning, remaining)
+                return Triple(stillRunning, remaining, totalFocus)
+            }
+        }
+        return Triple(running, remaining, totalFocus)
+    }
 }
 
 private data class WorldMilestone(
-    val altitudeLabel: String,
+    val altitudeMeters: Int,
     val title: String,
     val fraction: Float
 )
@@ -107,46 +154,81 @@ private data class WorldMilestone(
 private data class SceneryWorld(
     val index: Int,
     val name: String,
-    val subtitle: String,
+    val drawableRes: Int,
     val accent: Color,
-    val milestones: List<WorldMilestone>
+    val trailColor: Color,
+    val milestones: List<WorldMilestone>,
+    val normalizedPath: List<Pair<Float, Float>>
 )
 
 private val SCENERY_WORLDS = listOf(
     SceneryWorld(
         index = 0,
         name = "Sea to Summit",
-        subtitle = "0 – 12 HRS • ALPINE COAST",
+        drawableRes = R.drawable.world_1_sea_to_summit,
         accent = Color(0xFF38BDF8),
+        trailColor = Color(0xFFFDE047),
         milestones = listOf(
-            WorldMilestone("0 M", "RIVER MOUTH", 0.0f),
-            WorldMilestone("340 M", "LOWER LAKE", 0.28f),
-            WorldMilestone("1,850 M", "WEST RIDGE", 0.65f),
-            WorldMilestone("2,960 M", "SUMMIT PEAK", 1.0f)
+            WorldMilestone(0, "RIVER MOUTH", 0.0f),
+            WorldMilestone(340, "EMERALD BASIN", 0.30f),
+            WorldMilestone(1850, "TIMBER RIDGE", 0.66f),
+            WorldMilestone(2960, "PEAK 1", 1.0f)
+        ),
+        // Aligned directly along River Mouth -> Emerald Basin -> Timber Ridge -> Peak 1
+        normalizedPath = listOf(
+            0.220f to 0.505f,
+            0.245f to 0.650f,
+            0.325f to 0.885f,
+            0.460f to 0.780f,
+            0.555f to 0.545f,
+            0.680f to 0.340f,
+            0.808f to 0.145f
         )
     ),
     SceneryWorld(
         index = 1,
         name = "Night Climb",
-        subtitle = "12 – 24 HRS • STARLIGHT ASCENT",
+        drawableRes = R.drawable.world_2_night_climb,
         accent = Color(0xFFC084FC),
+        trailColor = Color(0xFFE879F9),
         milestones = listOf(
-            WorldMilestone("2,960 M", "BASE CAMP", 0.0f),
-            WorldMilestone("3,670 M", "CAMP 1", 0.32f),
-            WorldMilestone("4,380 M", "CAMP 2", 0.68f),
-            WorldMilestone("5,230 M", "STARLIGHT SUMMIT", 1.0f)
+            WorldMilestone(2960, "CLOUDLINE CAMP", 0.0f),
+            WorldMilestone(3720, "STARLIGHT LEDGE", 0.34f),
+            WorldMilestone(4480, "FROST PASS", 0.68f),
+            WorldMilestone(5230, "PEAK 2", 1.0f)
+        ),
+        // Aligned along Cloudline Camp -> Starlight Ledge -> Frost Pass -> Peak 2
+        normalizedPath = listOf(
+            0.275f to 0.865f,
+            0.435f to 0.840f,
+            0.515f to 0.745f,
+            0.455f to 0.630f,
+            0.570f to 0.560f,
+            0.645f to 0.465f,
+            0.625f to 0.165f
         )
     ),
     SceneryWorld(
         index = 2,
         name = "Golden Ridge",
-        subtitle = "24 – 36 HRS • CONTOUR BEACON",
+        drawableRes = R.drawable.world_3_golden_ridge,
         accent = Color(0xFFFBBF24),
+        trailColor = Color(0xFFFDE047),
         milestones = listOf(
-            WorldMilestone("5,230 M", "DUSK TRAILHEAD", 0.0f),
-            WorldMilestone("6,100 M", "LANTERN PASS", 0.35f),
-            WorldMilestone("7,050 M", "HIGH CREST", 0.72f),
-            WorldMilestone("8,163 M", "GOLDEN BEACON", 1.0f)
+            WorldMilestone(5230, "SUNSET COL", 0.0f),
+            WorldMilestone(6180, "AMBER CREST", 0.34f),
+            WorldMilestone(7140, "SKYWARD SPINE", 0.68f),
+            WorldMilestone(8163, "SUMMIT", 1.0f)
+        ),
+        // Aligned along Sunset Col -> Amber Crest -> Skyward Spine -> Summit
+        normalizedPath = listOf(
+            0.315f to 0.845f,
+            0.455f to 0.805f,
+            0.525f to 0.695f,
+            0.515f to 0.625f,
+            0.605f to 0.535f,
+            0.655f to 0.415f,
+            0.712f to 0.160f
         )
     )
 )
@@ -156,20 +238,48 @@ private data class InstalledAppItem(
     val label: String
 )
 
+/**
+ * Computes continuous, meter-by-meter altitude interpolated smoothly between waypoints.
+ */
+private fun computeContinuousAltitude(world: SceneryWorld, progressInWorld: Float): Int {
+    val p = progressInWorld.coerceIn(0f, 1f)
+    val ms = world.milestones
+    if (p <= 0f) return ms.first().altitudeMeters
+    if (p >= 1f) return ms.last().altitudeMeters
+
+    for (i in 0 until ms.lastIndex) {
+        val start = ms[i]
+        val end = ms[i + 1]
+        if (p in start.fraction..end.fraction) {
+            val span = (end.fraction - start.fraction).coerceAtLeast(0.0001f)
+            val localT = ((p - start.fraction) / span).coerceIn(0f, 1f)
+            return (start.altitudeMeters + (end.altitudeMeters - start.altitudeMeters) * localT).toInt()
+        }
+    }
+    return ms.last().altitudeMeters
+}
+
+private fun formatMeters(meters: Int): String =
+    NumberFormat.getIntegerInstance(Locale.US).format(meters) + " M"
+
 @Composable
 private fun ThresholdDashboardApp() {
     val ctx = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
+    val view = LocalView.current
 
     var selectedTab by remember { mutableIntStateOf(0) }
+    var isFullScreen by remember { mutableStateOf(false) }
     var serviceEnabled by remember { mutableStateOf(isAccessibilityServiceEnabled(ctx)) }
 
-    // Persistent focus journey state
-    var totalFocusSeconds by remember { mutableLongStateOf(FocusJourneyStore.getTotalFocusSeconds(ctx)) }
+    // Sync initial state (including any elapsed time while app was closed/backgrounded)
+    val initialSync = remember { FocusJourneyStore.syncBackgroundElapsed(ctx) }
+    var isTimerRunning by remember { mutableStateOf(initialSync.first) }
+    var sessionRemainingSec by remember { mutableIntStateOf(initialSync.second) }
+    var totalFocusSeconds by remember { mutableLongStateOf(initialSync.third) }
+
     var selectedWorldIndex by remember { mutableIntStateOf(FocusJourneyStore.getSelectedWorld(ctx)) }
     var presetMinutes by remember { mutableIntStateOf(FocusJourneyStore.getPresetMinutes(ctx)) }
-    var sessionRemainingSec by remember { mutableIntStateOf(presetMinutes * 60) }
-    var isTimerRunning by remember { mutableStateOf(false) }
     var brownNoiseEnabled by remember { mutableStateOf(false) }
 
     // Gatekeeper config state
@@ -181,11 +291,37 @@ private fun ThresholdDashboardApp() {
     var searchQuery by remember { mutableStateOf("") }
     var savedBanner by remember { mutableStateOf(false) }
 
+    // Immersive system bars toggle when entering/exiting full screen
+    LaunchedEffect(isFullScreen) {
+        val window = (view.context as? Activity)?.window ?: return@LaunchedEffect
+        val controller = WindowCompat.getInsetsController(window, view)
+        if (isFullScreen) {
+            controller.systemBarsBehavior =
+                WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            controller.hide(WindowInsetsCompat.Type.systemBars())
+        } else {
+            controller.show(WindowInsetsCompat.Type.systemBars())
+        }
+    }
+
+    // Reconcile background timer & accessibility status on every resume
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 serviceEnabled = isAccessibilityServiceEnabled(ctx)
                 blockedPackages = GatekeeperEngine.getBlockedPackages(ctx)
+
+                val prevWorld = (totalFocusSeconds / FocusJourneyStore.SECONDS_PER_WORLD).toInt()
+                val synced = FocusJourneyStore.syncBackgroundElapsed(ctx)
+                isTimerRunning = synced.first
+                sessionRemainingSec = synced.second
+                totalFocusSeconds = synced.third
+
+                val newWorld = (totalFocusSeconds / FocusJourneyStore.SECONDS_PER_WORLD).toInt()
+                if (newWorld > prevWorld && newWorld in 0..2) {
+                    selectedWorldIndex = newWorld
+                    FocusJourneyStore.setSelectedWorld(ctx, newWorld)
+                }
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -211,22 +347,25 @@ private fun ThresholdDashboardApp() {
         }
     }
 
-    // Live countdown ticker that persists progress every second
+    // Foreground 1-second ticker that also checkpoints state for background resilience
     LaunchedEffect(isTimerRunning) {
         while (isTimerRunning && sessionRemainingSec > 0) {
             delay(1000L)
             sessionRemainingSec -= 1
             val prevWorldUnlocked = (totalFocusSeconds / FocusJourneyStore.SECONDS_PER_WORLD).toInt()
             totalFocusSeconds = FocusJourneyStore.addFocusSeconds(ctx, 1L)
+
             val newWorldUnlocked = (totalFocusSeconds / FocusJourneyStore.SECONDS_PER_WORLD).toInt()
             if (newWorldUnlocked > prevWorldUnlocked && newWorldUnlocked in 0..2) {
                 selectedWorldIndex = newWorldUnlocked
                 FocusJourneyStore.setSelectedWorld(ctx, newWorldUnlocked)
             }
+
             if (sessionRemainingSec <= 0) {
                 isTimerRunning = false
                 sessionRemainingSec = presetMinutes * 60
             }
+            FocusJourneyStore.saveTimerState(ctx, isTimerRunning, sessionRemainingSec)
         }
     }
 
@@ -287,6 +426,32 @@ private fun ThresholdDashboardApp() {
 
     val unlockedWorldMax = (totalFocusSeconds / FocusJourneyStore.SECONDS_PER_WORLD).toInt().coerceIn(0, 2)
 
+    // FULL-SCREEN IMMERSIVE VIEW
+    if (isFullScreen) {
+        BackHandler { isFullScreen = false }
+        FullScreenFocusView(
+            world = SCENERY_WORLDS[selectedWorldIndex.coerceIn(0, 2)],
+            totalFocusSeconds = totalFocusSeconds,
+            sessionRemainingSec = sessionRemainingSec,
+            presetMinutes = presetMinutes,
+            isTimerRunning = isTimerRunning,
+            brownNoiseEnabled = brownNoiseEnabled,
+            onToggleBrownNoise = { brownNoiseEnabled = !brownNoiseEnabled },
+            onToggleTimer = {
+                isTimerRunning = !isTimerRunning
+                FocusJourneyStore.saveTimerState(ctx, isTimerRunning, sessionRemainingSec)
+            },
+            onResetTimer = {
+                isTimerRunning = false
+                sessionRemainingSec = presetMinutes * 60
+                FocusJourneyStore.saveTimerState(ctx, false, sessionRemainingSec)
+            },
+            onExitFullScreen = { isFullScreen = false }
+        )
+        return
+    }
+
+    // STANDARD DASHBOARD VIEW
     Surface(
         modifier = Modifier.fillMaxSize(),
         color = Color(0xFF06080E)
@@ -297,7 +462,6 @@ private fun ThresholdDashboardApp() {
                 .statusBarsPadding()
                 .navigationBarsPadding()
         ) {
-            // Editorial Luxury Header
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -391,7 +555,6 @@ private fun ThresholdDashboardApp() {
                 }
             }
 
-            // Clean Glassmorphic Navigation Bar
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -440,17 +603,23 @@ private fun ThresholdDashboardApp() {
                             presetMinutes = mins
                             sessionRemainingSec = mins * 60
                             FocusJourneyStore.setPresetMinutes(ctx, mins)
+                            FocusJourneyStore.saveTimerState(ctx, false, sessionRemainingSec)
                         }
                     },
                     sessionRemainingSec = sessionRemainingSec,
                     isTimerRunning = isTimerRunning,
                     brownNoiseEnabled = brownNoiseEnabled,
                     onToggleBrownNoise = { brownNoiseEnabled = !brownNoiseEnabled },
-                    onToggleTimer = { isTimerRunning = !isTimerRunning },
+                    onToggleTimer = {
+                        isTimerRunning = !isTimerRunning
+                        FocusJourneyStore.saveTimerState(ctx, isTimerRunning, sessionRemainingSec)
+                    },
                     onResetTimer = {
                         isTimerRunning = false
                         sessionRemainingSec = presetMinutes * 60
-                    }
+                        FocusJourneyStore.saveTimerState(ctx, false, sessionRemainingSec)
+                    },
+                    onEnterFullScreen = { isFullScreen = true }
                 )
 
                 1 -> BlockedAppsTab(
@@ -488,6 +657,203 @@ private fun ThresholdDashboardApp() {
 }
 
 @Composable
+private fun FullScreenFocusView(
+    world: SceneryWorld,
+    totalFocusSeconds: Long,
+    sessionRemainingSec: Int,
+    presetMinutes: Int,
+    isTimerRunning: Boolean,
+    brownNoiseEnabled: Boolean,
+    onToggleBrownNoise: () -> Unit,
+    onToggleTimer: () -> Unit,
+    onResetTimer: () -> Unit,
+    onExitFullScreen: () -> Unit
+) {
+    val worldStartSec = world.index * FocusJourneyStore.SECONDS_PER_WORLD
+    val progressInWorld = ((totalFocusSeconds - worldStartSec).coerceIn(0L, FocusJourneyStore.SECONDS_PER_WORLD)
+        .toFloat() / FocusJourneyStore.SECONDS_PER_WORLD.toFloat()).coerceIn(0f, 1f)
+
+    val liveAltitude = computeContinuousAltitude(world, progressInWorld)
+    val nextMilestone = world.milestones.firstOrNull { progressInWorld < it.fraction }
+
+    val mins = sessionRemainingSec / 60
+    val secs = sessionRemainingSec % 60
+    val formattedClock = String.format(Locale.getDefault(), "%02d:%02d", mins, secs)
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black)
+    ) {
+        SceneryArtworkWithTrail(
+            world = world,
+            progress = progressInWorld,
+            isRunning = isTimerRunning,
+            modifier = Modifier.fillMaxSize()
+        )
+
+        // Subtle readability gradient behind top-left HUD
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.radialGradient(
+                        colors = listOf(Color(0x99050811), Color.Transparent),
+                        center = Offset(240f, 220f),
+                        radius = 650f
+                    )
+                )
+        )
+
+        // Top-Left Faye-Style Editorial Timer & Live Continuous Altitude HUD
+        Column(
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .padding(start = 36.dp, top = 32.dp)
+        ) {
+            Text(
+                text = if (isTimerRunning) "FOCUS" else "READY",
+                color = Color(0xFFFDE68A),
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 3.sp
+            )
+            Text(
+                text = formattedClock,
+                color = Color.White,
+                fontSize = 72.sp,
+                fontWeight = FontWeight.ExtraLight,
+                letterSpacing = (-2).sp
+            )
+
+            Spacer(Modifier.height(8.dp))
+
+            // 4-segment milestone progress bar
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.width(240.dp)
+            ) {
+                for (seg in 0..3) {
+                    val segStart = seg * 0.25f
+                    val segFill = ((progressInWorld - segStart) / 0.25f).coerceIn(0f, 1f)
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(3.5.dp)
+                            .clip(CircleShape)
+                            .background(Color(0x4DFFFFFF))
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(segFill)
+                                .fillMaxHeight()
+                                .background(Color.White)
+                        )
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(14.dp))
+
+            Text(
+                text = "ALTITUDE   ${formatMeters(liveAltitude)}",
+                color = Color.White,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                letterSpacing = 1.8.sp
+            )
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = if (nextMilestone != null) {
+                    "NEXT   ${nextMilestone.title} (${formatMeters(nextMilestone.altitudeMeters)})"
+                } else {
+                    "SUMMIT REACHED • ${formatMeters(world.milestones.last().altitudeMeters)}"
+                },
+                color = Color(0xFFE2E8F0),
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium,
+                letterSpacing = 1.5.sp
+            )
+        }
+
+        // Tiny Cross ('✕') in the Upper-Right Corner to Exit Full Screen
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .padding(22.dp)
+                .size(34.dp)
+                .clip(CircleShape)
+                .background(Color(0x66090D16))
+                .border(1.dp, Color(0x4DFFFFFF), CircleShape)
+                .clickable { onExitFullScreen() },
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = "✕",
+                color = Color.White,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Bold
+            )
+        }
+
+        // Minimal Bottom Controls in Full-Screen
+        Row(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .padding(horizontal = 32.dp, vertical = 22.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Surface(
+                modifier = Modifier.clickable { onToggleBrownNoise() },
+                shape = RoundedCornerShape(999.dp),
+                color = if (brownNoiseEnabled) Color(0x6610B981) else Color(0x66090D16),
+                border = BorderStroke(
+                    1.dp,
+                    if (brownNoiseEnabled) Color(0xFF34D399) else Color(0x4DFFFFFF)
+                )
+            ) {
+                Text(
+                    text = if (brownNoiseEnabled) "Brown Noise • ON" else "Brown Noise",
+                    color = Color.White,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                )
+            }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (sessionRemainingSec != presetMinutes * 60 || isTimerRunning) {
+                    OutlinedButton(
+                        onClick = onResetTimer,
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, Color(0x80FFFFFF))
+                    ) {
+                        Text("Reset", color = Color.White, fontSize = 13.sp)
+                    }
+                }
+
+                Button(
+                    onClick = onToggleTimer,
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (isTimerRunning) Color(0xFFF43F5E) else Color.White
+                    )
+                ) {
+                    Text(
+                        text = if (isTimerRunning) "Pause" else "Start Climb",
+                        color = if (isTimerRunning) Color.White else Color(0xFF07090F),
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 13.sp
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun FocusAscentTab(
     totalFocusSeconds: Long,
     unlockedWorldMax: Int,
@@ -500,16 +866,16 @@ private fun FocusAscentTab(
     brownNoiseEnabled: Boolean,
     onToggleBrownNoise: () -> Unit,
     onToggleTimer: () -> Unit,
-    onResetTimer: () -> Unit
+    onResetTimer: () -> Unit,
+    onEnterFullScreen: () -> Unit
 ) {
     val world = SCENERY_WORLDS[selectedWorldIndex.coerceIn(0, 2)]
     val worldStartSec = selectedWorldIndex * FocusJourneyStore.SECONDS_PER_WORLD
     val progressInWorld = ((totalFocusSeconds - worldStartSec).coerceIn(0L, FocusJourneyStore.SECONDS_PER_WORLD)
         .toFloat() / FocusJourneyStore.SECONDS_PER_WORLD.toFloat()).coerceIn(0f, 1f)
 
-    val currentMilestoneIndex = world.milestones.indexOfLast { progressInWorld >= it.fraction }.coerceAtLeast(0)
-    val currentMilestone = world.milestones[currentMilestoneIndex]
-    val nextMilestone = world.milestones.getOrNull(currentMilestoneIndex + 1)
+    val liveAltitude = computeContinuousAltitude(world, progressInWorld)
+    val nextMilestone = world.milestones.firstOrNull { progressInWorld < it.fraction }
 
     val mins = sessionRemainingSec / 60
     val secs = sessionRemainingSec % 60
@@ -543,7 +909,7 @@ private fun FocusAscentTab(
                     ) {
                         Column(modifier = Modifier.padding(12.dp)) {
                             Text(
-                                text = if (unlocked) "WORLD ${w.index + 1}" else "LOCKED • ${w.index * 12}H",
+                                text = if (unlocked) "STAGE ${w.index + 1}" else "LOCKED • ${w.index * 12}H",
                                 color = if (unlocked) w.accent else Color(0xFF475569),
                                 fontSize = 9.sp,
                                 fontWeight = FontWeight.Bold,
@@ -564,7 +930,7 @@ private fun FocusAscentTab(
             }
         }
 
-        // Full Painterly Illustrated Scenery Canvas Card
+        // Main Illustrated Scenery Card with Live Altitude Meter & Full-Screen Trigger
         item {
             Box(
                 modifier = Modifier
@@ -573,49 +939,48 @@ private fun FocusAscentTab(
                     .clip(RoundedCornerShape(28.dp))
                     .border(1.dp, Color(0xFF28354F), RoundedCornerShape(28.dp))
             ) {
-                ProgressiveSceneryCanvas(
-                    worldIndex = selectedWorldIndex,
+                SceneryArtworkWithTrail(
+                    world = world,
                     progress = progressInWorld,
                     isRunning = isTimerRunning,
                     modifier = Modifier.fillMaxSize()
                 )
 
-                // Soft readability vignette behind top-left HUD
                 Box(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .height(190.dp)
+                        .fillMaxSize()
                         .background(
-                            Brush.verticalGradient(
-                                listOf(Color(0x99050811), Color.Transparent)
+                            Brush.radialGradient(
+                                colors = listOf(Color(0x99050811), Color.Transparent),
+                                center = Offset(200f, 180f),
+                                radius = 540f
                             )
                         )
                 )
 
-                // Top-left Editorial Timer & Altitude HUD
+                // Top-left Editorial Timer & Continuous Live Altitude HUD
                 Column(
                     modifier = Modifier
                         .align(Alignment.TopStart)
                         .padding(24.dp)
                 ) {
                     Text(
-                        text = if (isTimerRunning) "FOCUSING • ${world.name.uppercase()}" else "FOCUS",
+                        text = if (isTimerRunning) "FOCUS" else "READY",
                         color = Color(0xFFFDE68A),
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Bold,
-                        letterSpacing = 2.4.sp
+                        letterSpacing = 2.6.sp
                     )
                     Text(
                         text = formattedClock,
                         color = Color.White,
-                        fontSize = 56.sp,
-                        fontWeight = FontWeight.Light,
+                        fontSize = 58.sp,
+                        fontWeight = FontWeight.ExtraLight,
                         letterSpacing = (-1.5).sp
                     )
 
                     Spacer(Modifier.height(6.dp))
 
-                    // 4-segment milestone progress bar
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         modifier = Modifier.width(196.dp)
@@ -643,45 +1008,67 @@ private fun FocusAscentTab(
                     Spacer(Modifier.height(10.dp))
 
                     Text(
-                        text = "ALTITUDE   ${currentMilestone.altitudeLabel} (${(progressInWorld * 12f).format1()} / 12.0 HRS)",
-                        color = Color(0xFFF1F5F9),
-                        fontSize = 11.sp,
+                        text = "ALTITUDE   ${formatMeters(liveAltitude)}",
+                        color = Color.White,
+                        fontSize = 12.sp,
                         fontWeight = FontWeight.SemiBold,
-                        letterSpacing = 1.2.sp
+                        letterSpacing = 1.4.sp
                     )
                     Text(
                         text = if (nextMilestone != null) {
-                            "NEXT   ${nextMilestone.title} (${nextMilestone.altitudeLabel})"
+                            "NEXT   ${nextMilestone.title} (${formatMeters(nextMilestone.altitudeMeters)})"
                         } else {
-                            "SUMMIT REACHED • NEXT WORLD UNLOCKED"
+                            "SUMMIT REACHED • NEXT STAGE UNLOCKED"
                         },
-                        color = Color(0xFFCBD5E1),
+                        color = Color(0xFFE2E8F0),
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Medium,
-                        letterSpacing = 1.1.sp
+                        letterSpacing = 1.2.sp
                     )
                 }
 
-                // Top-Right Ambient Brown Noise Pill
-                Surface(
+                // Top-Right Controls: Brown Noise + Full-Screen Button
+                Row(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
-                        .padding(20.dp)
-                        .clickable { onToggleBrownNoise() },
-                    shape = RoundedCornerShape(999.dp),
-                    color = if (brownNoiseEnabled) Color(0x6610B981) else Color(0x660B101D),
-                    border = BorderStroke(
-                        1.dp,
-                        if (brownNoiseEnabled) Color(0xFF34D399) else Color(0x4DFFFFFF)
-                    )
+                        .padding(18.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        text = if (brownNoiseEnabled) "Brown Noise • ON" else "Brown Noise",
-                        color = Color.White,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
-                    )
+                    Surface(
+                        modifier = Modifier.clickable { onToggleBrownNoise() },
+                        shape = RoundedCornerShape(999.dp),
+                        color = if (brownNoiseEnabled) Color(0x6610B981) else Color(0x73090D16),
+                        border = BorderStroke(
+                            1.dp,
+                            if (brownNoiseEnabled) Color(0xFF34D399) else Color(0x4DFFFFFF)
+                        )
+                    ) {
+                        Text(
+                            text = if (brownNoiseEnabled) "Brown Noise • ON" else "Brown Noise",
+                            color = Color.White,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                        )
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(CircleShape)
+                            .background(Color(0x73090D16))
+                            .border(1.dp, Color(0x4DFFFFFF), CircleShape)
+                            .clickable { onEnterFullScreen() },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "⛶",
+                            color = Color.White,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
                 }
 
                 // Bottom Timer Controls Dock
@@ -691,7 +1078,7 @@ private fun FocusAscentTab(
                         .fillMaxWidth()
                         .background(
                             Brush.verticalGradient(
-                                listOf(Color.Transparent, Color(0xE605080E))
+                                listOf(Color.Transparent, Color(0xD905080E))
                             )
                         )
                         .padding(18.dp),
@@ -704,7 +1091,7 @@ private fun FocusAscentTab(
                             Surface(
                                 modifier = Modifier.clickable { onSelectPreset(minsOption) },
                                 shape = RoundedCornerShape(10.dp),
-                                color = if (active) Color(0x4DFFFFFF) else Color(0x4D0F172A),
+                                color = if (active) Color(0x4DFFFFFF) else Color(0x590F172A),
                                 border = BorderStroke(
                                     1.dp,
                                     if (active) Color.White else Color(0x40FFFFFF)
@@ -797,7 +1184,7 @@ private fun FocusAscentTab(
                                 )
                             }
                             Text(
-                                text = "${m.altitudeLabel} • ${(m.fraction * 12).toInt()}h",
+                                text = "${formatMeters(m.altitudeMeters)} • ${(m.fraction * 12).toInt()}h",
                                 color = if (reached) world.accent else Color(0xFF475569),
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Medium
@@ -811,509 +1198,64 @@ private fun FocusAscentTab(
 }
 
 @Composable
-private fun ProgressiveSceneryCanvas(
-    worldIndex: Int,
+private fun SceneryArtworkWithTrail(
+    world: SceneryWorld,
     progress: Float,
     isRunning: Boolean,
     modifier: Modifier = Modifier
 ) {
-    val infinite = rememberInfiniteTransition(label = "sceneryMotion")
-    val beaconPulse by infinite.animateFloat(
+    val infinite = rememberInfiniteTransition(label = "climberBeacon")
+    val pulse by infinite.animateFloat(
         initialValue = 0.75f,
-        targetValue = 1.35f,
-        animationSpec = infiniteRepeatable(tween(1500, easing = FastOutSlowInEasing), RepeatMode.Reverse),
-        label = "beacon"
-    )
-    val drift by infinite.animateFloat(
-        initialValue = -10f,
-        targetValue = 10f,
-        animationSpec = infiniteRepeatable(tween(5500, easing = FastOutSlowInEasing), RepeatMode.Reverse),
-        label = "mistDrift"
+        targetValue = 1.38f,
+        animationSpec = infiniteRepeatable(tween(1400, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+        label = "pulse"
     )
 
-    Canvas(modifier = modifier) {
-        val w = size.width
-        val h = size.height
+    Box(modifier = modifier) {
+        Image(
+            painter = painterResource(id = world.drawableRes),
+            contentDescription = world.name,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.fillMaxSize()
+        )
 
-        when (worldIndex) {
-            0 -> drawSeaToSummitPainted(w, h, progress, beaconPulse, drift, isRunning)
-            1 -> drawNightClimbPainted(w, h, progress, beaconPulse, drift, isRunning)
-            else -> drawGoldenRidgePainted(w, h, progress, beaconPulse, drift, isRunning)
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val w = size.width
+            val h = size.height
+            val points = world.normalizedPath.map { (nx, ny) -> Offset(w * nx, h * ny) }
+            drawActiveClimbOverlay(
+                points = points,
+                progress = progress,
+                trailColor = world.trailColor,
+                pulse = pulse,
+                isRunning = isRunning
+            )
         }
     }
 }
 
-private fun DrawScope.drawMapLabel(
-    title: String,
-    subtitle: String,
-    x: Float,
-    y: Float,
-    titleColor: Int = android.graphics.Color.argb(220, 226, 232, 240),
-    subColor: Int = android.graphics.Color.argb(175, 148, 163, 184)
-) {
-    drawIntoCanvas { canvas ->
-        val p1 = Paint().apply {
-            color = titleColor
-            textSize = 23f
-            isAntiAlias = true
-            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
-            letterSpacing = 0.12f
-            setShadowLayer(6f, 0f, 2f, android.graphics.Color.BLACK)
-        }
-        val p2 = Paint().apply {
-            color = subColor
-            textSize = 20f
-            isAntiAlias = true
-            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL)
-            letterSpacing = 0.1f
-            setShadowLayer(6f, 0f, 2f, android.graphics.Color.BLACK)
-        }
-        canvas.nativeCanvas.drawText(title, x, y, p1)
-        canvas.nativeCanvas.drawText(subtitle, x, y + 25f, p2)
-    }
-}
-
-private fun DrawScope.drawPineTree(cx: Float, baseY: Float, scale: Float, foliage: Color, shadow: Color) {
-    val h = 28f * scale
-    val w = 15f * scale
-    // Shadow side
-    val leftTri = Path().apply {
-        moveTo(cx, baseY - h)
-        lineTo(cx - w, baseY)
-        lineTo(cx, baseY)
-        close()
-    }
-    // Sunlit side
-    val rightTri = Path().apply {
-        moveTo(cx, baseY - h)
-        lineTo(cx, baseY)
-        lineTo(cx + w, baseY)
-        close()
-    }
-    drawPath(leftTri, shadow)
-    drawPath(rightTri, foliage)
-}
-
-private fun DrawScope.drawSeaToSummitPainted(
-    w: Float,
-    h: Float,
-    progress: Float,
-    pulse: Float,
-    drift: Float,
-    isRunning: Boolean
-) {
-    // 1. Deep Alpine Sky & Horizon Atmospheric Gradient
-    drawRect(
-        brush = Brush.verticalGradient(
-            listOf(Color(0xFF14284B), Color(0xFF234E70), Color(0xFF3A7CA5))
-        )
-    )
-
-    // 2. Distant Mist-Shrouded Background Mountain Range
-    val backRange = Path().apply {
-        moveTo(w * 0.25f, h * 0.42f)
-        lineTo(w * 0.46f, h * 0.16f)
-        lineTo(w * 0.62f, h * 0.28f)
-        lineTo(w * 0.85f, h * 0.10f)
-        lineTo(w, h * 0.24f)
-        lineTo(w, h * 0.55f)
-        lineTo(w * 0.25f, h * 0.55f)
-        close()
-    }
-    drawPath(
-        backRange,
-        Brush.verticalGradient(listOf(Color(0xFF4A6FA5), Color(0xFF2C4975)))
-    )
-
-    // 3. Coastal Ocean Bay on Top-Left with Turquoise Shallows & Shoreline Foam
-    val seaPath = Path().apply {
-        moveTo(0f, 0f)
-        lineTo(w * 0.54f, 0f)
-        cubicTo(w * 0.48f, h * 0.22f, w * 0.34f, h * 0.38f, w * 0.15f, h * 0.52f)
-        lineTo(0f, h * 0.58f)
-        close()
-    }
-    drawPath(
-        seaPath,
-        Brush.linearGradient(
-            listOf(Color(0xFF184E77), Color(0xFF1E6091), Color(0xFF34A0A4), Color(0xFF76C893)),
-            start = Offset(0f, 0f),
-            end = Offset(w * 0.48f, h * 0.46f)
-        )
-    )
-
-    // Subtle sea ripples
-    for (r in 0..4) {
-        val ry = h * (0.14f + r * 0.07f)
-        val rx = w * (0.08f + r * 0.04f)
-        drawLine(
-            color = Color(0x40CAF0F8),
-            start = Offset(rx, ry),
-            end = Offset(rx + 46f, ry),
-            strokeWidth = 2.5f,
-            cap = StrokeCap.Round
-        )
-    }
-
-    // 4. Rolling Emerald Foothills & Sunlit Meadow Slopes
-    val valleyBack = Path().apply {
-        moveTo(0f, h * 0.50f)
-        cubicTo(w * 0.24f, h * 0.34f, w * 0.52f, h * 0.22f, w, h * 0.16f)
-        lineTo(w, h)
-        lineTo(0f, h)
-        close()
-    }
-    drawPath(
-        valleyBack,
-        Brush.verticalGradient(listOf(Color(0xFF386641), Color(0xFF2B5334), Color(0xFF1B3A26)))
-    )
-
-    val valleyFront = Path().apply {
-        moveTo(0f, h * 0.62f)
-        cubicTo(w * 0.22f, h * 0.54f, w * 0.44f, h * 0.66f, w * 0.68f, h * 0.78f)
-        lineTo(w, h * 0.85f)
-        lineTo(w, h)
-        lineTo(0f, h)
-        close()
-    }
-    drawPath(
-        valleyFront,
-        Brush.verticalGradient(listOf(Color(0xFF2D6A4F), Color(0xFF1B4332), Color(0xFF0B2218)))
-    )
-
-    // 5. Winding River from Coast into the Lower Lake
-    val riverPath = Path().apply {
-        moveTo(w * 0.17f, h * 0.50f)
-        cubicTo(w * 0.14f, h * 0.58f, w * 0.21f, h * 0.64f, w * 0.23f, h * 0.71f)
-    }
-    drawPath(
-        riverPath,
-        color = Color(0xFF52B69A),
-        style = Stroke(width = 7f, cap = StrokeCap.Round)
-    )
-
-    // Lower Lake with shoreline glow
-    drawOval(
-        color = Color(0x5590E0EF),
-        topLeft = Offset(w * 0.14f, h * 0.69f),
-        size = Size(w * 0.19f, h * 0.065f)
-    )
-    drawOval(
-        brush = Brush.horizontalGradient(listOf(Color(0xFF1E6091), Color(0xFF4EA8DE))),
-        topLeft = Offset(w * 0.15f, h * 0.695f),
-        size = Size(w * 0.17f, h * 0.055f)
-    )
-
-    // 6. Towering Faceted Alpenglow Peak (Right Side)
-    val summitPt = Offset(w * 0.78f, h * 0.17f)
-
-    // Shadowed West Face of Mountain
-    val westFace = Path().apply {
-        moveTo(w * 0.34f, h * 0.82f)
-        lineTo(w * 0.53f, h * 0.45f)
-        lineTo(w * 0.64f, h * 0.35f)
-        lineTo(summitPt.x, summitPt.y)
-        lineTo(w * 0.72f, h * 0.58f)
-        lineTo(w * 0.56f, h * 0.88f)
-        close()
-    }
-    drawPath(
-        westFace,
-        Brush.verticalGradient(listOf(Color(0xFF4A5568), Color(0xFF2D3748), Color(0xFF1A202C)))
-    )
-
-    // Sunlit Alpenglow East Face of Mountain
-    val eastFace = Path().apply {
-        moveTo(summitPt.x, summitPt.y)
-        lineTo(w * 0.90f, h * 0.34f)
-        lineTo(w * 1.03f, h * 0.54f)
-        lineTo(w * 1.03f, h * 0.92f)
-        lineTo(w * 0.56f, h * 0.88f)
-        lineTo(w * 0.72f, h * 0.58f)
-        close()
-    }
-    drawPath(
-        eastFace,
-        Brush.linearGradient(
-            listOf(Color(0xFFE5989B), Color(0xFFB5838D), Color(0xFF4A4E69)),
-            start = summitPt,
-            end = Offset(w * 0.95f, h * 0.85f)
-        )
-    )
-
-    // Warm Golden-Pink Snowpack on Upper Ridges
-    val snowCap = Path().apply {
-        moveTo(summitPt.x, summitPt.y)
-        lineTo(w * 0.68f, h * 0.32f)
-        lineTo(w * 0.73f, h * 0.29f)
-        lineTo(w * 0.77f, h * 0.36f)
-        lineTo(w * 0.82f, h * 0.28f)
-        lineTo(w * 0.89f, h * 0.35f)
-        lineTo(w * 0.84f, h * 0.24f)
-        close()
-    }
-    drawPath(
-        snowCap,
-        Brush.verticalGradient(listOf(Color(0xFFFFF1E6), Color(0xFFFCD5CE)))
-    )
-
-    // Drifting Valley Mist Layer
-    drawOval(
-        color = Color(0x1FFFFFFF),
-        topLeft = Offset(w * 0.36f + drift, h * 0.54f),
-        size = Size(w * 0.34f, h * 0.08f)
-    )
-
-    // 7. Clustered Alpine Pine Trees along Foothills & Ridge
-    val trees = listOf(
-        Triple(0.10f, 0.76f, 0.9f), Triple(0.13f, 0.80f, 1.1f), Triple(0.35f, 0.73f, 0.85f),
-        Triple(0.39f, 0.76f, 1.05f), Triple(0.43f, 0.72f, 0.8f), Triple(0.50f, 0.68f, 0.9f),
-        Triple(0.55f, 0.74f, 1.1f), Triple(0.62f, 0.79f, 1.0f), Triple(0.88f, 0.76f, 1.15f),
-        Triple(0.93f, 0.81f, 0.95f)
-    )
-    trees.forEach { (tx, ty, sc) ->
-        drawPineTree(w * tx, h * ty, sc, Color(0xFF2D6A4F), Color(0xFF132A13))
-    }
-
-    // 8. On-Map Editorial Landmark Callouts
-    drawMapLabel("RIVER MOUTH", "0 M", w * 0.14f, h * 0.46f)
-    drawMapLabel("LOWER LAKE", "340 M", w * 0.15f, h * 0.80f)
-    drawMapLabel("WEST RIDGE", "1,850 M", w * 0.47f, h * 0.43f)
-    drawMapLabel("SUMMIT", "2,960 M", w * 0.81f, h * 0.16f)
-
-    // 9. Winding Climbing Trail & Live Hiker Beacon
-    val trailPoints = listOf(
-        Offset(w * 0.17f, h * 0.51f),
-        Offset(w * 0.23f, h * 0.71f),
-        Offset(w * 0.41f, h * 0.66f),
-        Offset(w * 0.56f, h * 0.47f),
-        Offset(w * 0.69f, h * 0.33f),
-        summitPt
-    )
-    drawTrailAndMarker(trailPoints, progress, Color(0xFFFDE047), Color(0xFF7DD3FC), pulse, isRunning)
-}
-
-private fun DrawScope.drawNightClimbPainted(
-    w: Float,
-    h: Float,
-    progress: Float,
-    pulse: Float,
-    drift: Float,
-    isRunning: Boolean
-) {
-    // 1. Deep Starlight Indigo Sky
-    drawRect(
-        brush = Brush.verticalGradient(
-            listOf(Color(0xFF040711), Color(0xFF0B132B), Color(0xFF1C2541))
-        )
-    )
-
-    // Subtle Purple-Blue Nebula Glow
-    drawCircle(
-        brush = Brush.radialGradient(
-            listOf(Color(0x337C3AED), Color.Transparent),
-            center = Offset(w * 0.68f, h * 0.22f),
-            radius = w * 0.45f
-        ),
-        radius = w * 0.45f,
-        center = Offset(w * 0.68f, h * 0.22f)
-    )
-
-    // Starfield
-    val stars = listOf(
-        Triple(0.10f, 0.10f, 2.2f), Triple(0.24f, 0.18f, 1.8f), Triple(0.38f, 0.08f, 2.5f),
-        Triple(0.54f, 0.15f, 1.6f), Triple(0.66f, 0.09f, 2.3f), Triple(0.89f, 0.11f, 2.0f),
-        Triple(0.93f, 0.26f, 1.7f), Triple(0.18f, 0.31f, 2.1f), Triple(0.46f, 0.26f, 1.9f),
-        Triple(0.61f, 0.29f, 2.4f)
-    )
-    stars.forEach { (sx, sy, rad) ->
-        drawCircle(Color(0xE6FFFFFF), radius = rad, center = Offset(w * sx, h * sy))
-    }
-
-    // Glowing Crescent Moon
-    val moonPt = Offset(w * 0.85f, h * 0.16f)
-    drawCircle(Color(0x26FEF08A), radius = 42f * pulse, center = moonPt)
-    drawCircle(Color(0xFFFEF08A), radius = 20f, center = moonPt)
-    drawCircle(Color(0xFF0A1124), radius = 17f, center = Offset(moonPt.x - 8f, moonPt.y - 4f))
-
-    // Distant Ridge Silhouette
-    val backPeak = Path().apply {
-        moveTo(0f, h * 0.66f)
-        lineTo(w * 0.32f, h * 0.42f)
-        lineTo(w * 0.56f, h * 0.52f)
-        lineTo(w * 0.88f, h * 0.28f)
-        lineTo(w, h * 0.40f)
-        lineTo(w, h)
-        lineTo(0f, h)
-        close()
-    }
-    drawPath(backPeak, Color(0xFF111827))
-
-    // Main High-Altitude Night Peak
-    val summitPt = Offset(w * 0.76f, h * 0.21f)
-    val mainPeak = Path().apply {
-        moveTo(0f, h * 0.80f)
-        lineTo(w * 0.36f, h * 0.55f)
-        lineTo(w * 0.58f, h * 0.38f)
-        lineTo(summitPt.x, summitPt.y)
-        lineTo(w, h * 0.46f)
-        lineTo(w, h)
-        lineTo(0f, h)
-        close()
-    }
-    drawPath(
-        mainPeak,
-        Brush.verticalGradient(listOf(Color(0xFF1E293B), Color(0xFF0F172A), Color(0xFF060913)))
-    )
-
-    // Moonlight Rim Highlight along Summit Slope
-    val moonRim = Path().apply {
-        moveTo(summitPt.x, summitPt.y)
-        lineTo(w * 0.87f, h * 0.34f)
-        lineTo(w * 0.81f, h * 0.36f)
-        lineTo(w * 0.75f, h * 0.29f)
-        close()
-    }
-    drawPath(moonRim, Color(0x66CBD5E1))
-
-    // Drifting Cloud Band
-    drawOval(
-        color = Color(0x1493C5FD),
-        topLeft = Offset(w * 0.25f - drift, h * 0.56f),
-        size = Size(w * 0.44f, h * 0.07f)
-    )
-
-    // Warm Glowing Base Camps
-    val camps = listOf(
-        Offset(w * 0.16f, h * 0.76f),
-        Offset(w * 0.43f, h * 0.58f),
-        Offset(w * 0.63f, h * 0.40f)
-    )
-    camps.forEach { camp ->
-        drawCircle(Color(0x4DFBBF24), radius = 14f * pulse, center = camp)
-        drawCircle(Color(0xFFFDE047), radius = 4.5f, center = camp)
-    }
-
-    drawMapLabel("BASE CAMP", "2,960 M", w * 0.13f, h * 0.83f)
-    drawMapLabel("CAMP 1", "3,670 M", w * 0.36f, h * 0.65f)
-    drawMapLabel("CAMP 2", "4,380 M", w * 0.54f, h * 0.34f)
-    drawMapLabel("SUMMIT", "5,230 M", w * 0.79f, h * 0.20f)
-
-    val trailPoints = listOf(
-        Offset(w * 0.16f, h * 0.76f),
-        Offset(w * 0.32f, h * 0.68f),
-        Offset(w * 0.43f, h * 0.58f),
-        Offset(w * 0.56f, h * 0.48f),
-        Offset(w * 0.63f, h * 0.40f),
-        summitPt
-    )
-    drawTrailAndMarker(trailPoints, progress, Color(0xFFC084FC), Color(0xFFFDE047), pulse, isRunning)
-}
-
-private fun DrawScope.drawGoldenRidgePainted(
-    w: Float,
-    h: Float,
-    progress: Float,
-    pulse: Float,
-    drift: Float,
-    isRunning: Boolean
-) {
-    // 1. Deep Emerald-Teal Topographic Sanctuary
-    drawRect(
-        brush = Brush.verticalGradient(
-            listOf(Color(0xFF06161E), Color(0xFF0B252E), Color(0xFF10343B))
-        )
-    )
-
-    val peakCenter = Offset(w * 0.78f, h * 0.24f)
-
-    // 2. Layered Topographic Elevation Terraces
-    for (ring in 8 downTo 1) {
-        val radius = ring * (w * 0.105f)
-        drawCircle(
-            color = if (ring % 2 == 0) Color(0x2210B981) else Color(0x1406B6D4),
-            radius = radius,
-            center = peakCenter
-        )
-        drawCircle(
-            color = Color(0x4034D399),
-            radius = radius,
-            center = peakCenter,
-            style = Stroke(width = 2f)
-        )
-    }
-
-    // Secondary Ridge Contours on Left
-    val leftHill = Offset(w * 0.22f, h * 0.74f)
-    for (ring in 4 downTo 1) {
-        drawCircle(
-            color = Color(0x2B2DD4BF),
-            radius = ring * (w * 0.08f),
-            center = leftHill,
-            style = Stroke(width = 1.8f)
-        )
-    }
-
-    // Golden Sunrise Rays from Beacon
-    drawCircle(
-        brush = Brush.radialGradient(
-            listOf(Color(0x55FBBF24), Color(0x1AF59E0B), Color.Transparent),
-            center = peakCenter,
-            radius = w * 0.42f * pulse
-        ),
-        radius = w * 0.42f * pulse,
-        center = peakCenter
-    )
-
-    drawMapLabel("TRAILHEAD", "5,230 M", w * 0.12f, h * 0.85f)
-    drawMapLabel("LANTERN PASS", "6,100 M", w * 0.36f, h * 0.65f)
-    drawMapLabel("HIGH CREST", "7,050 M", w * 0.54f, h * 0.41f)
-    drawMapLabel("BEACON", "8,163 M", w * 0.81f, h * 0.22f)
-
-    val trailPoints = listOf(
-        Offset(w * 0.15f, h * 0.79f),
-        Offset(w * 0.31f, h * 0.71f),
-        Offset(w * 0.43f, h * 0.58f),
-        Offset(w * 0.57f, h * 0.47f),
-        Offset(w * 0.68f, h * 0.35f),
-        peakCenter
-    )
-    drawTrailAndMarker(trailPoints, progress, Color(0xFFFBBF24), Color(0xFFFEF08A), pulse, isRunning)
-}
-
-private fun DrawScope.drawTrailAndMarker(
+private fun DrawScope.drawActiveClimbOverlay(
     points: List<Offset>,
     progress: Float,
     trailColor: Color,
-    beaconColor: Color,
     pulse: Float,
     isRunning: Boolean
 ) {
     if (points.size < 2) return
-
-    // Remaining path (crisp dashed trail)
-    for (i in 0 until points.lastIndex) {
-        drawLine(
-            color = Color(0x59FFFFFF),
-            start = points[i],
-            end = points[i + 1],
-            strokeWidth = 4f,
-            pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 10f))
-        )
-    }
 
     val totalSegments = points.lastIndex
     val exactPos = (progress.coerceIn(0f, 1f)) * totalSegments
     val fullSegs = exactPos.toInt().coerceAtMost(totalSegments - 1)
     val segFraction = exactPos - fullSegs
 
-    // Completed glowing trail
+    // Glowing completed portion of the trail
     for (i in 0 until fullSegs) {
         drawLine(
             color = trailColor,
             start = points[i],
             end = points[i + 1],
-            strokeWidth = 6.5f,
+            strokeWidth = 6f,
             cap = StrokeCap.Round
         )
     }
@@ -1325,34 +1267,25 @@ private fun DrawScope.drawTrailAndMarker(
         y = startPt.y + (endPt.y - startPt.y) * segFraction
     )
 
-    drawLine(
-        color = trailColor,
-        start = startPt,
-        end = currentMarker,
-        strokeWidth = 6.5f,
-        cap = StrokeCap.Round
-    )
+    if (progress > 0f) {
+        drawLine(
+            color = trailColor,
+            start = startPt,
+            end = currentMarker,
+            strokeWidth = 6f,
+            cap = StrokeCap.Round
+        )
+    }
 
-    // Summit Beacon
-    val summit = points.last()
+    // Glowing live climber position marker
     drawCircle(
-        color = beaconColor.copy(alpha = 0.28f),
-        radius = 26f * pulse,
-        center = summit
-    )
-    drawCircle(color = beaconColor, radius = 6.5f, center = summit)
-
-    // Active Hiker Marker
-    drawCircle(
-        color = Color.White.copy(alpha = if (isRunning) 0.35f else 0.20f),
-        radius = 20f * (if (isRunning) pulse else 1f),
+        color = trailColor.copy(alpha = if (isRunning) 0.42f else 0.25f),
+        radius = 22f * (if (isRunning) pulse else 1f),
         center = currentMarker
     )
     drawCircle(color = Color.White, radius = 7.5f, center = currentMarker)
-    drawCircle(color = trailColor, radius = 4f, center = currentMarker)
+    drawCircle(color = trailColor, radius = 4.2f, center = currentMarker)
 }
-
-private fun Float.format1(): String = String.format(Locale.getDefault(), "%.1f", this)
 
 @Composable
 private fun BlockedAppsTab(
