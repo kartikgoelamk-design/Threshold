@@ -38,9 +38,11 @@ import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -65,6 +67,9 @@ import kotlinx.coroutines.withContext
 import java.text.NumberFormat
 import java.util.Locale
 import java.util.Random
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -510,7 +515,6 @@ private fun ThresholdDashboardApp() {
                 modifier = Modifier.fillMaxSize(),
                 color = Color(0xFF06080E)
             ) {
-                // Pinned top header & navigation bar; only child scrollable tabs absorb IME padding
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
@@ -1393,13 +1397,34 @@ private fun SceneryArtworkWithTrail(
     isRunning: Boolean,
     modifier: Modifier = Modifier
 ) {
-    val infinite = rememberInfiniteTransition(label = "climberBeacon")
+    val infinite = rememberInfiniteTransition(label = "atmosphericScenery")
+
+    // Continuous 0..1 cyclic clocks for ambient weather, birds, wind, waves & sunrays
+    val slowCycle by infinite.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(24000, easing = LinearEasing), RepeatMode.Restart),
+        label = "slowCycle"
+    )
+    val mediumCycle by infinite.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(11000, easing = LinearEasing), RepeatMode.Restart),
+        label = "mediumCycle"
+    )
+    val fastCycle by infinite.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(4200, easing = LinearEasing), RepeatMode.Restart),
+        label = "fastCycle"
+    )
     val pulse by infinite.animateFloat(
         initialValue = 0.78f,
         targetValue = 1.42f,
         animationSpec = infiniteRepeatable(tween(1500, easing = FastOutSlowInEasing), RepeatMode.Reverse),
         label = "pulse"
     )
+
     val painter = painterResource(id = world.drawableRes)
 
     Box(modifier = modifier) {
@@ -1422,6 +1447,35 @@ private fun SceneryArtworkWithTrail(
             val offsetX = (viewW - drawnW) / 2f
             val offsetY = (viewH - drawnH) / 2f
 
+            // 1. World-specific living weather & wildlife animations
+            when (world.index) {
+                0 -> drawSeaToSummitAtmosphere(
+                    w = viewW,
+                    h = viewH,
+                    slow = slowCycle,
+                    medium = mediumCycle,
+                    fast = fastCycle,
+                    pulse = pulse
+                )
+                1 -> drawNightClimbAtmosphere(
+                    w = viewW,
+                    h = viewH,
+                    slow = slowCycle,
+                    medium = mediumCycle,
+                    fast = fastCycle,
+                    pulse = pulse
+                )
+                else -> drawGoldenRidgeAtmosphere(
+                    w = viewW,
+                    h = viewH,
+                    slow = slowCycle,
+                    medium = mediumCycle,
+                    fast = fastCycle,
+                    pulse = pulse
+                )
+            }
+
+            // 2. Trail & Live Climber Marker locked to ContentScale.Crop coordinates
             val points = world.normalizedPath.map { (nx, ny) ->
                 Offset(offsetX + nx * drawnW, offsetY + ny * drawnH)
             }
@@ -1433,6 +1487,316 @@ private fun SceneryArtworkWithTrail(
                 isRunning = isRunning
             )
         }
+    }
+}
+
+/**
+ * World 1 (Sea to Summit): Diagonal golden sunshine rays, rolling ocean bay waves,
+ * drifting valley clouds/mist, gentle wind ribbons, and soaring alpine birds.
+ */
+private fun DrawScope.drawSeaToSummitAtmosphere(
+    w: Float,
+    h: Float,
+    slow: Float,
+    medium: Float,
+    fast: Float,
+    pulse: Float
+) {
+    // Warm Diagonal Sunshine Beams from Upper-Left Sky
+    val sunOrigin = Offset(w * 0.08f, -h * 0.08f)
+    for (ray in 0..3) {
+        val spread = ray * 0.14f + sin(slow * 2f * PI.toFloat()) * 0.02f
+        val beamPath = Path().apply {
+            moveTo(sunOrigin.x, sunOrigin.y)
+            lineTo(w * (0.28f + spread), h * 0.72f)
+            lineTo(w * (0.42f + spread), h * 0.72f)
+            close()
+        }
+        drawPath(
+            path = beamPath,
+            brush = Brush.verticalGradient(
+                colors = listOf(
+                    Color(0x28FEF08A),
+                    Color(0x10FDE68A),
+                    Color.Transparent
+                )
+            )
+        )
+    }
+
+    // Coastal Ocean Bay Waves & Shoreline Foam Ripples (Top-Left Bay)
+    for (waveIdx in 0..5) {
+        val wavePhase = (medium + waveIdx * 0.16f) % 1f
+        val alpha = sin(wavePhase * PI.toFloat()).coerceIn(0f, 1f) * 0.38f
+        val wx = w * (0.06f + waveIdx * 0.045f + wavePhase * 0.035f)
+        val wy = h * (0.14f + waveIdx * 0.055f + wavePhase * 0.025f)
+        drawArc(
+            color = Color.White.copy(alpha = alpha),
+            startAngle = 15f,
+            sweepAngle = 70f,
+            useCenter = false,
+            topLeft = Offset(wx, wy),
+            size = Size(w * 0.12f, h * 0.06f),
+            style = Stroke(width = 2.2f, cap = StrokeCap.Round)
+        )
+    }
+
+    // Drifting Soft Valley Clouds / Mist
+    for (c in 0..2) {
+        val cx = ((slow * 1.25f + c * 0.36f) % 1.35f - 0.18f) * w
+        val cy = h * (0.24f + c * 0.14f)
+        drawOval(
+            brush = Brush.radialGradient(
+                colors = listOf(Color(0x24FFFFFF), Color.Transparent),
+                center = Offset(cx, cy),
+                radius = w * 0.18f
+            ),
+            topLeft = Offset(cx - w * 0.18f, cy - h * 0.045f),
+            size = Size(w * 0.36f, h * 0.09f)
+        )
+    }
+
+    // Moving Wind Ribbons across the Foothills
+    for (i in 0..3) {
+        val windProgress = (fast + i * 0.25f) % 1f
+        val startX = (-0.15f + windProgress * 1.25f) * w
+        val baseY = h * (0.34f + i * 0.12f)
+        val waveOffset = sin(windProgress * 4f * PI.toFloat()) * 8f
+        val windPath = Path().apply {
+            moveTo(startX, baseY)
+            quadraticTo(
+                startX + w * 0.06f,
+                baseY - 10f + waveOffset,
+                startX + w * 0.13f,
+                baseY + waveOffset
+            )
+        }
+        drawPath(
+            path = windPath,
+            color = Color.White.copy(alpha = 0.20f * sin(windProgress * PI.toFloat()).coerceIn(0f, 1f)),
+            style = Stroke(width = 2f, cap = StrokeCap.Round)
+        )
+    }
+
+    // Soaring Flock of Birds with Flapping Wings
+    val birds = listOf(
+        Triple(0.00f, 0.26f, 1.0f),
+        Triple(0.04f, 0.23f, 0.85f),
+        Triple(0.07f, 0.28f, 0.75f),
+        Triple(0.45f, 0.19f, 0.90f),
+        Triple(0.49f, 0.22f, 0.70f)
+    )
+    birds.forEachIndexed { idx, (offsetRatio, baseYRatio, birdScale) ->
+        val flightT = (medium * 1.1f + offsetRatio) % 1.2f
+        val bx = (-0.08f + flightT) * w
+        val by = h * baseYRatio + sin(flightT * 3f * PI.toFloat() + idx) * 14f
+        val flap = sin(fast * 8f * PI.toFloat() + idx * 1.3f) * 6f * birdScale
+        val span = 11f * birdScale
+
+        val birdPath = Path().apply {
+            moveTo(bx - span, by - flap)
+            quadraticTo(bx - span * 0.4f, by - 5f * birdScale, bx, by)
+            quadraticTo(bx + span * 0.4f, by - 5f * birdScale, bx + span, by - flap)
+        }
+        drawPath(
+            path = birdPath,
+            color = Color(0xCC1E293B),
+            style = Stroke(width = 2.2f * birdScale, cap = StrokeCap.Round)
+        )
+    }
+
+    // Subtle Summit Sunshine Sparkle
+    drawCircle(
+        color = Color(0x33FEF08A),
+        radius = 18f * pulse,
+        center = Offset(w * 0.771f, h * 0.132f)
+    )
+}
+
+/**
+ * World 2 (Night Climb): High-altitude diagonal snowstorm blizzard,
+ * howling icy wind gusts, twinkling stars, and drifting cloud layers.
+ */
+private fun DrawScope.drawNightClimbAtmosphere(
+    w: Float,
+    h: Float,
+    slow: Float,
+    medium: Float,
+    fast: Float,
+    pulse: Float
+) {
+    // Twinkling High-Altitude Stars
+    val starPoints = listOf(
+        0.12f to 0.12f, 0.22f to 0.08f, 0.35f to 0.15f, 0.48f to 0.09f,
+        0.72f to 0.11f, 0.88f to 0.18f, 0.16f to 0.24f, 0.54f to 0.22f
+    )
+    starPoints.forEachIndexed { idx, (sx, sy) ->
+        val twinkle = (0.35f + 0.65f * sin((fast + idx * 0.17f) * 2f * PI.toFloat())).coerceIn(0.15f, 1f)
+        drawCircle(
+            color = Color.White.copy(alpha = twinkle * 0.85f),
+            radius = if (idx % 2 == 0) 2.3f else 1.6f,
+            center = Offset(w * sx, h * sy)
+        )
+    }
+
+    // Drifting Moonlit Cloud Banks below the Ridge
+    for (c in 0..2) {
+        val cx = ((slow * 1.4f + c * 0.35f) % 1.4f - 0.2f) * w
+        val cy = h * (0.48f + c * 0.14f)
+        drawOval(
+            brush = Brush.radialGradient(
+                colors = listOf(Color(0x22CBD5E1), Color.Transparent),
+                center = Offset(cx, cy),
+                radius = w * 0.22f
+            ),
+            topLeft = Offset(cx - w * 0.22f, cy - h * 0.05f),
+            size = Size(w * 0.44f, h * 0.10f)
+        )
+    }
+
+    // Howling Diagonal Wind Gust Streaks
+    for (g in 0..4) {
+        val gustT = (fast * 1.35f + g * 0.21f) % 1f
+        val gx = (1.15f - gustT * 1.35f) * w
+        val gy = h * (0.18f + g * 0.15f) + gustT * h * 0.18f
+        val alpha = sin(gustT * PI.toFloat()).coerceIn(0f, 1f) * 0.28f
+        drawLine(
+            color = Color(0xFFBAE6FD).copy(alpha = alpha),
+            start = Offset(gx, gy),
+            end = Offset(gx - w * 0.11f, gy + h * 0.045f),
+            strokeWidth = 2f,
+            cap = StrokeCap.Round
+        )
+    }
+
+    // Active Snowstorm Particles (55 wind-driven snowflakes across two depth layers)
+    val snowRng = Random(42L)
+    for (i in 0 until 55) {
+        val baseX = snowRng.nextFloat()
+        val baseY = snowRng.nextFloat()
+        val speedMult = if (i % 3 == 0) 1.6f else 1.0f
+        val sizePx = if (i % 3 == 0) 3.4f else 2.1f
+
+        val progressT = (fast * speedMult + baseY) % 1f
+        val sy = progressT * h
+        // Strong diagonal wind drift from right to left
+        val sx = ((baseX - progressT * 0.38f + sin(progressT * 4f * PI.toFloat() + i) * 0.025f) % 1f + 1f) % 1f * w
+
+        drawCircle(
+            color = Color.White.copy(alpha = if (i % 3 == 0) 0.78f else 0.48f),
+            radius = sizePx,
+            center = Offset(sx, sy)
+        )
+    }
+
+    // Subtle Moonlight Halo
+    drawCircle(
+        color = Color(0x1AE0E7FF),
+        radius = 34f * pulse,
+        center = Offset(w * 0.82f, h * 0.17f)
+    )
+}
+
+/**
+ * World 3 (Golden Ridge): Radiant golden-hour sunshine rays, warm amber wind currents,
+ * drifting sunset clouds, and high-altitude birds gliding across the summit.
+ */
+private fun DrawScope.drawGoldenRidgeAtmosphere(
+    w: Float,
+    h: Float,
+    slow: Float,
+    medium: Float,
+    fast: Float,
+    pulse: Float
+) {
+    // Radiant Golden Sunshine Beams from Left Horizon & Summit
+    val sunCenter = Offset(w * 0.16f, h * 0.36f)
+    drawCircle(
+        brush = Brush.radialGradient(
+            colors = listOf(Color(0x38FBBF24), Color(0x12F59E0B), Color.Transparent),
+            center = sunCenter,
+            radius = w * 0.38f * pulse
+        ),
+        radius = w * 0.38f * pulse,
+        center = sunCenter
+    )
+
+    for (ray in 0..3) {
+        val angleShift = ray * 0.12f + cos(slow * 2f * PI.toFloat()) * 0.02f
+        val beam = Path().apply {
+            moveTo(sunCenter.x, sunCenter.y)
+            lineTo(w * (0.45f + angleShift), h * (0.05f + ray * 0.14f))
+            lineTo(w * (0.55f + angleShift), h * (0.18f + ray * 0.14f))
+            close()
+        }
+        drawPath(
+            path = beam,
+            brush = Brush.horizontalGradient(
+                colors = listOf(Color(0x26FDE68A), Color.Transparent)
+            )
+        )
+    }
+
+    // Drifting Warm Sunset Clouds
+    for (c in 0..2) {
+        val cx = ((slow * 1.3f + c * 0.34f) % 1.35f - 0.18f) * w
+        val cy = h * (0.38f + c * 0.16f)
+        drawOval(
+            brush = Brush.radialGradient(
+                colors = listOf(Color(0x2AFED7AA), Color.Transparent),
+                center = Offset(cx, cy),
+                radius = w * 0.20f
+            ),
+            topLeft = Offset(cx - w * 0.20f, cy - h * 0.045f),
+            size = Size(w * 0.40f, h * 0.09f)
+        )
+    }
+
+    // Warm Golden Wind Currents Sweeping Up the Ridge
+    for (i in 0..3) {
+        val windT = (fast + i * 0.26f) % 1f
+        val startX = (-0.10f + windT * 1.2f) * w
+        val baseY = h * (0.62f - windT * 0.22f + i * 0.08f)
+        val wave = sin(windT * 3f * PI.toFloat()) * 10f
+        val path = Path().apply {
+            moveTo(startX, baseY)
+            quadraticTo(
+                startX + w * 0.07f,
+                baseY - 12f + wave,
+                startX + w * 0.15f,
+                baseY - 6f + wave
+            )
+        }
+        drawPath(
+            path = path,
+            color = Color(0xFFFDE68A).copy(alpha = 0.26f * sin(windT * PI.toFloat()).coerceIn(0f, 1f)),
+            style = Stroke(width = 2.2f, cap = StrokeCap.Round)
+        )
+    }
+
+    // High-Altitude Birds Gliding in Golden Light
+    val birds = listOf(
+        Triple(0.10f, 0.24f, 0.95f),
+        Triple(0.15f, 0.21f, 0.80f),
+        Triple(0.55f, 0.29f, 0.85f)
+    )
+    birds.forEachIndexed { idx, (offsetRatio, baseYRatio, birdScale) ->
+        val flightT = (medium + offsetRatio) % 1.2f
+        val bx = (-0.06f + flightT) * w
+        val by = h * baseYRatio + sin(flightT * 2.5f * PI.toFloat() + idx) * 12f
+        val flap = sin(fast * 7f * PI.toFloat() + idx) * 5.5f * birdScale
+        val span = 11f * birdScale
+
+        val birdPath = Path().apply {
+            moveTo(bx - span, by - flap)
+            quadraticTo(bx - span * 0.4f, by - 4.5f * birdScale, bx, by)
+            quadraticTo(bx + span * 0.4f, by - 4.5f * birdScale, bx + span, by - flap)
+        }
+        drawPath(
+            path = birdPath,
+            color = Color(0xCC451A03),
+            style = Stroke(width = 2.2f * birdScale, cap = StrokeCap.Round)
+        )
     }
 }
 
