@@ -4,24 +4,36 @@ import android.accessibilityservice.AccessibilityService
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.view.accessibility.AccessibilityEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
+import androidx.compose.animation.*
+import androidx.compose.animation.core.*
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -43,6 +55,7 @@ object GatekeeperEngine {
     private const val KEY_BLOCKED = "blocked_packages"
 
     private val temporaryUnlocks = mutableMapOf<String, Long>()
+    var onPassGranted: ((pkg: String, appName: String, durationMillis: Long) -> Unit)? = null
 
     fun getApiKey(ctx: Context): String =
         ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_API, "") ?: ""
@@ -89,8 +102,15 @@ object GatekeeperEngine {
         return false
     }
 
-    fun grantUnlock(pkg: String, minutes: Int) {
-        temporaryUnlocks[pkg] = System.currentTimeMillis() + minutes * 60_000L
+    fun getRemainingMillis(pkg: String): Long {
+        val expiry = temporaryUnlocks[pkg] ?: return 0L
+        return (expiry - System.currentTimeMillis()).coerceAtLeast(0L)
+    }
+
+    fun grantUnlock(pkg: String, appName: String, minutes: Int) {
+        val durationMillis = minutes * 60_000L
+        temporaryUnlocks[pkg] = System.currentTimeMillis() + durationMillis
+        onPassGranted?.invoke(pkg, appName, durationMillis)
     }
 
     suspend fun evaluateIntent(
@@ -115,11 +135,13 @@ object GatekeeperEngine {
             Strictness level: $strictness (Balanced = allow clear intentional tasks; Strict = challenge vague excuses like 'bored' or 'just checking'; Ruthless = require an urgent, specific, time-bound need).
 
             Rules:
-            1. Keep your reply concise (1-3 short sentences), direct, and conversational.
+            1. Keep your reply concise (1-2 short sentences), direct, and conversational.
             2. If the user's excuse is vague or boredom-driven, push back and keep the app locked.
-            3. If they state a specific, legitimate, time-bounded purpose, approve access for 5 to 15 minutes.
+            3. If they state a specific, legitimate, time-bounded purpose, approve access for 5, 10, or 15 minutes (or 1 minute for quick lookups).
             4. End your response on a new line with EXACTLY one tag:
                [DECISION: DENY]
+               or
+               [DECISION: ALLOW_1]
                or
                [DECISION: ALLOW_5]
                or
@@ -178,6 +200,7 @@ object GatekeeperEngine {
                 raw.contains("[DECISION: ALLOW_15]") -> 15
                 raw.contains("[DECISION: ALLOW_10]") -> 10
                 raw.contains("[DECISION: ALLOW_5]") -> 5
+                raw.contains("[DECISION: ALLOW_1]") -> 1
                 else -> 0
             }
 
@@ -186,7 +209,7 @@ object GatekeeperEngine {
                 .trim()
 
             GatekeeperReply(
-                message = cleanReply.ifBlank { if (minutes > 0) "Access granted for $minutes minutes." else "Stay focused." },
+                message = cleanReply.ifBlank { if (minutes > 0) "Pass granted for $minutes min." else "Stay focused." },
                 unlocked = minutes > 0,
                 grantMinutes = if (minutes > 0) minutes else 5
             )
@@ -203,12 +226,47 @@ class AppBlockerService : AccessibilityService() {
 
     private var lastPromptedPkg: String? = null
     private var lastPromptTime: Long = 0L
+    private var currentForegroundPkg: String? = null
+    private val timerHandler = Handler(Looper.getMainLooper())
+    private val expiryRunnables = mutableMapOf<String, Runnable>()
+
+    override fun onServiceConnected() {
+        super.onServiceConnected()
+        GatekeeperEngine.onPassGranted = { pkg, appName, durationMillis ->
+            scheduleImmediateLock(pkg, appName, durationMillis)
+        }
+    }
+
+    private fun scheduleImmediateLock(pkg: String, appName: String, durationMillis: Long) {
+        expiryRunnables[pkg]?.let { timerHandler.removeCallbacks(it) }
+
+        val lockTask = Runnable {
+            expiryRunnables.remove(pkg)
+            if (currentForegroundPkg == pkg) {
+                performGlobalAction(GLOBAL_ACTION_HOME)
+                timerHandler.postDelayed({
+                    val intent = Intent(this, GatekeeperActivity::class.java).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                        putExtra("TARGET_PKG", pkg)
+                        putExtra("TARGET_APP_NAME", appName)
+                        putExtra("EXPIRED_PASS", true)
+                    }
+                    startActivity(intent)
+                }, 250L)
+            }
+        }
+        expiryRunnables[pkg] = lockTask
+        timerHandler.postDelayed(lockTask, durationMillis)
+    }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event?.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
         val pkg = event.packageName?.toString() ?: return
 
-        if (pkg == packageName || pkg == "com.android.systemui" || pkg.contains("launcher")) return
+        if (pkg == "com.android.systemui") return
+        currentForegroundPkg = pkg
+
+        if (pkg == packageName || pkg.contains("launcher")) return
         if (!GatekeeperEngine.shouldBlock(this, pkg)) return
 
         val now = System.currentTimeMillis()
@@ -232,6 +290,13 @@ class AppBlockerService : AccessibilityService() {
     }
 
     override fun onInterrupt() {}
+
+    override fun onDestroy() {
+        expiryRunnables.values.forEach { timerHandler.removeCallbacks(it) }
+        expiryRunnables.clear()
+        GatekeeperEngine.onPassGranted = null
+        super.onDestroy()
+    }
 }
 
 class GatekeeperActivity : ComponentActivity() {
@@ -240,13 +305,39 @@ class GatekeeperActivity : ComponentActivity() {
 
         val targetPkg = intent.getStringExtra("TARGET_PKG") ?: ""
         val appName = intent.getStringExtra("TARGET_APP_NAME") ?: "This App"
+        val isExpiredPass = intent.getBooleanExtra("EXPIRED_PASS", false)
 
         setContent {
             val scope = rememberCoroutineScope()
+            val listState = rememberLazyListState()
             var input by remember { mutableStateOf("") }
             var loading by remember { mutableStateOf(false) }
+            var grantedMinutes by remember { mutableStateOf<Int?>(null) }
+            var countdownSeconds by remember { mutableStateOf(0) }
+
+            val openingPrompt = if (isExpiredPass) {
+                "Your $appName pass just expired. Time's up — back to your goal, or state why you need more time."
+            } else {
+                "$appName is paused. What do you actually need to do?"
+            }
+
             var messages by remember {
-                mutableStateOf(listOf(false to "$appName is locked. What do you actually need to do?"))
+                mutableStateOf(listOf(false to openingPrompt))
+            }
+
+            LaunchedEffect(messages.size, loading, grantedMinutes) {
+                if (messages.isNotEmpty()) {
+                    listState.animateScrollToItem(messages.lastIndex)
+                }
+            }
+
+            LaunchedEffect(grantedMinutes) {
+                val mins = grantedMinutes ?: return@LaunchedEffect
+                countdownSeconds = mins * 60
+                delay(1400L)
+                val launch = packageManager.getLaunchIntentForPackage(targetPkg)
+                if (launch != null) startActivity(launch)
+                finish()
             }
 
             fun goHome() {
@@ -260,109 +351,263 @@ class GatekeeperActivity : ComponentActivity() {
 
             BackHandler { goHome() }
 
-            Surface(modifier = Modifier.fillMaxSize(), color = Color(0xFF0D0F12)) {
-                Column(
+            Surface(
+                modifier = Modifier.fillMaxSize(),
+                color = Color(0xFF0A0C10)
+            ) {
+                Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .statusBarsPadding()
-                        .imePadding()
-                        .padding(20.dp)
-                ) {
-                    Text(
-                        text = "THRESHOLD",
-                        color = Color(0xFF7AA2F7),
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        text = "Paused: $appName",
-                        color = Color.White,
-                        fontSize = 24.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Spacer(Modifier.height(14.dp))
-
-                    LazyColumn(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        items(messages) { (isUser, text) ->
-                            Box(
-                                modifier = Modifier.fillMaxWidth(),
-                                contentAlignment = if (isUser) Alignment.CenterEnd else Alignment.CenterStart
-                            ) {
-                                Text(
-                                    text = text,
-                                    color = Color.White,
-                                    fontSize = 15.sp,
-                                    modifier = Modifier
-                                        .background(
-                                            color = if (isUser) Color(0xFF1F3A60) else Color(0xFF1C2026),
-                                            shape = RoundedCornerShape(14.dp)
-                                        )
-                                        .padding(12.dp)
-                                )
-                            }
-                        }
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        OutlinedTextField(
-                            value = input,
-                            onValueChange = { input = it },
-                            placeholder = { Text("State your reason...", color = Color.Gray) },
-                            modifier = Modifier.weight(1f),
-                            enabled = !loading,
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedTextColor = Color.White,
-                                unfocusedTextColor = Color.White
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(Color(0xFF111622), Color(0xFF0A0C10))
                             )
                         )
-                        Spacer(Modifier.width(8.dp))
-                        Button(
-                            enabled = !loading && input.isNotBlank(),
-                            onClick = {
-                                val userMsg = input.trim()
-                                input = ""
-                                val updated = messages + (true to userMsg)
-                                messages = updated
-                                loading = true
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .statusBarsPadding()
+                            .imePadding()
+                            .padding(horizontal = 20.dp, vertical = 16.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(8.dp)
+                                    .clip(CircleShape)
+                                    .background(if (isExpiredPass) Color(0xFFF7768E) else Color(0xFF7AA2F7))
+                            )
+                            Text(
+                                text = if (isExpiredPass) "PASS EXPIRED • THRESHOLD" else "THRESHOLD GATEKEEPER",
+                                color = if (isExpiredPass) Color(0xFFF7768E) else Color(0xFF7AA2F7),
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = 1.2.sp
+                            )
+                        }
 
-                                val transcript = updated.joinToString("\n") { (u, m) ->
-                                    if (u) "User: $m" else "Gatekeeper: $m"
-                                }
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            text = if (isExpiredPass) "Time's Up: $appName" else "Paused: $appName",
+                            color = Color.White,
+                            fontSize = 26.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Spacer(Modifier.height(16.dp))
 
-                                scope.launch {
-                                    val reply = GatekeeperEngine.evaluateIntent(
-                                        this@GatekeeperActivity,
-                                        appName,
-                                        transcript
+                        LazyColumn(
+                            state = listState,
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            itemsIndexed(messages) { _, (isUser, text) ->
+                                AnimatedVisibility(
+                                    visible = true,
+                                    enter = fadeIn(tween(260)) + slideInVertically(
+                                        animationSpec = spring(
+                                            dampingRatio = Spring.DampingRatioLowBouncy,
+                                            stiffness = Spring.StiffnessMediumLow
+                                        ),
+                                        initialOffsetY = { it / 2 }
                                     )
-                                    loading = false
-                                    messages = messages + (false to reply.message)
-                                    if (reply.unlocked) {
-                                        GatekeeperEngine.grantUnlock(targetPkg, reply.grantMinutes)
-                                        val launch = packageManager.getLaunchIntentForPackage(targetPkg)
-                                        if (launch != null) startActivity(launch)
-                                        finish()
+                                ) {
+                                    Box(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        contentAlignment = if (isUser) Alignment.CenterEnd else Alignment.CenterStart
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .widthIn(max = 320.dp)
+                                                .clip(
+                                                    RoundedCornerShape(
+                                                        topStart = 18.dp,
+                                                        topEnd = 18.dp,
+                                                        bottomStart = if (isUser) 18.dp else 4.dp,
+                                                        bottomEnd = if (isUser) 4.dp else 18.dp
+                                                    )
+                                                )
+                                                .background(
+                                                    if (isUser) Color(0xFF1E3A6E) else Color(0xFF161A22)
+                                                )
+                                                .border(
+                                                    width = 1.dp,
+                                                    color = if (isUser) Color(0xFF345BA3) else Color(0xFF262C3A),
+                                                    shape = RoundedCornerShape(
+                                                        topStart = 18.dp,
+                                                        topEnd = 18.dp,
+                                                        bottomStart = if (isUser) 18.dp else 4.dp,
+                                                        bottomEnd = if (isUser) 4.dp else 18.dp
+                                                    )
+                                                )
+                                                .padding(horizontal = 14.dp, vertical = 12.dp)
+                                        ) {
+                                            Text(
+                                                text = text,
+                                                color = Color(0xFFF1F5F9),
+                                                fontSize = 15.sp,
+                                                lineHeight = 21.sp
+                                            )
+                                        }
                                     }
                                 }
                             }
+
+                            if (loading) {
+                                item {
+                                    TypingDotsBubble()
+                                }
+                            }
+
+                            grantedMinutes?.let { mins ->
+                                item {
+                                    PassGrantedCard(appName = appName, minutes = mins)
+                                }
+                            }
+                        }
+
+                        Spacer(Modifier.height(12.dp))
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text(if (loading) "..." else "Ask")
+                            OutlinedTextField(
+                                value = input,
+                                onValueChange = { input = it },
+                                placeholder = { Text("State your specific reason...", color = Color(0xFF64748B)) },
+                                modifier = Modifier.weight(1f),
+                                enabled = !loading && grantedMinutes == null,
+                                shape = RoundedCornerShape(16.dp),
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedTextColor = Color.White,
+                                    unfocusedTextColor = Color.White,
+                                    focusedBorderColor = Color(0xFF7AA2F7),
+                                    unfocusedBorderColor = Color(0xFF262C3A),
+                                    focusedContainerColor = Color(0xFF141820),
+                                    unfocusedContainerColor = Color(0xFF141820)
+                                )
+                            )
+                            Spacer(Modifier.width(10.dp))
+                            Button(
+                                enabled = !loading && grantedMinutes == null && input.isNotBlank(),
+                                shape = RoundedCornerShape(16.dp),
+                                contentPadding = PaddingValues(horizontal = 18.dp, vertical = 16.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = Color(0xFF3B82F6)
+                                ),
+                                onClick = {
+                                    val userMsg = input.trim()
+                                    input = ""
+                                    val updated = messages + (true to userMsg)
+                                    messages = updated
+                                    loading = true
+
+                                    val transcript = updated.joinToString("\n") { (u, m) ->
+                                        if (u) "User: $m" else "Gatekeeper: $m"
+                                    }
+
+                                    scope.launch {
+                                        val reply = GatekeeperEngine.evaluateIntent(
+                                            this@GatekeeperActivity,
+                                            appName,
+                                            transcript
+                                        )
+                                        loading = false
+                                        messages = messages + (false to reply.message)
+                                        if (reply.unlocked) {
+                                            GatekeeperEngine.grantUnlock(targetPkg, appName, reply.grantMinutes)
+                                            grantedMinutes = reply.grantMinutes
+                                        }
+                                    }
+                                }
+                            ) {
+                                Text("Ask", fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+
+                        TextButton(
+                            onClick = { goHome() },
+                            modifier = Modifier
+                                .align(Alignment.CenterHorizontally)
+                                .padding(top = 4.dp)
+                        ) {
+                            Text("Never mind, go back to work", color = Color(0xFF94A3B8))
                         }
                     }
-
-                    TextButton(
-                        onClick = { goHome() },
-                        modifier = Modifier.align(Alignment.CenterHorizontally)
-                    ) {
-                        Text("Never mind, go back to work", color = Color.Gray)
-                    }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TypingDotsBubble() {
+    val transition = rememberInfiniteTransition(label = "typing")
+    val dot1 by transition.animateFloat(
+        initialValue = 0.25f, targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(450), RepeatMode.Reverse), label = "d1"
+    )
+    val dot2 by transition.animateFloat(
+        initialValue = 0.25f, targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(450, delayMillis = 150), RepeatMode.Reverse), label = "d2"
+    )
+    val dot3 by transition.animateFloat(
+        initialValue = 0.25f, targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(450, delayMillis = 300), RepeatMode.Reverse), label = "d3"
+    )
+
+    Row(
+        modifier = Modifier
+            .clip(RoundedCornerShape(18.dp))
+            .background(Color(0xFF161A22))
+            .border(1.dp, Color(0xFF262C3A), RoundedCornerShape(18.dp))
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        listOf(dot1, dot2, dot3).forEach { alpha ->
+            Box(
+                modifier = Modifier
+                    .size(7.dp)
+                    .alpha(alpha)
+                    .clip(CircleShape)
+                    .background(Color(0xFF7AA2F7))
+            )
+        }
+    }
+}
+
+@Composable
+private fun PassGrantedCard(appName: String, minutes: Int) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(18.dp),
+        color = Color(0xFF0E2920),
+        border = BorderStroke(1.dp, Color(0xFF10B981))
+    ) {
+        Row(
+            modifier = Modifier.padding(16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column {
+                Text(
+                    text = "PASS GRANTED • $minutes MIN",
+                    color = Color(0xFF34D399),
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 1.sp
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = "Opening $appName — auto-locks when time runs out",
+                    color = Color.White,
+                    fontSize = 14.sp
+                )
             }
         }
     }
