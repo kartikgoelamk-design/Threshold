@@ -160,7 +160,7 @@ object GatekeeperEngine {
                 val errMsg = try {
                     JSONObject(body).getJSONObject("error").getString("message")
                 } catch (_: Exception) {
-                    "HTTP $code:$body"
+                    "HTTP $code: $body"
                 }
                 return@withContext GatekeeperReply("API error: $errMsg", unlocked = false)
             }
@@ -352,4 +352,18 @@ class GatekeeperActivity : ComponentActivity() {
                                 }
                             }
                         ) {
-                            Text(if (loading)
+                            Text(if (loading) "..." else "Ask")
+                        }
+                    }
+
+                    TextButton(
+                        onClick = { goHome() },
+                        modifier = Modifier.align(Alignment.CenterHorizontally)
+                    ) {
+                        Text("Never mind, go back to work", color = Color.Gray)
+                    }
+                }
+            }
+        }
+    }
+}
