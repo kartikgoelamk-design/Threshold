@@ -1,17 +1,24 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
     <uses-permission android:name="android.permission.INTERNET" />
-    <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
+    <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES"
+        tools:ignore="QueryAllPackagesPermission" />
 
     <application
         android:allowBackup="true"
+        android:icon="@drawable/app_icon_threshold"
+        android:roundIcon="@drawable/app_icon_threshold"
         android:label="Threshold"
-        android:theme="@android:style/Theme.Material.NoActionBar">
+        android:supportsRtl="true"
+        android:theme="@style/Theme.AppCompat.DayNight.NoActionBar"
+        tools:targetApi="31">
 
         <activity
-            android:name="com.ferhatozcelik.jetpackcomposetemplate.ui.activitys.MainActivity"
-            android:exported="true">
+            android:name=".ui.activitys.MainActivity"
+            android:exported="true"
+            android:label="Threshold">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
@@ -19,23 +26,25 @@
         </activity>
 
         <activity
-            android:name="com.ferhatozcelik.jetpackcomposetemplate.ui.activitys.GatekeeperActivity"
+            android:name=".ui.activitys.GatekeeperActivity"
             android:excludeFromRecents="true"
             android:exported="false"
-            android:launchMode="singleTop"
-            android:noHistory="true"
-            android:windowSoftInputMode="adjustResize" />
+            android:launchMode="singleTask"
+            android:theme="@style/Theme.AppCompat.DayNight.NoActionBar" />
 
         <service
-            android:name="com.ferhatozcelik.jetpackcomposetemplate.ui.activitys.AppBlockerService"
+            android:name=".ui.activitys.AppBlockerService"
             android:exported="true"
+            android:label="Threshold"
             android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
             <intent-filter>
                 <action android:name="android.accessibilityservice.AccessibilityService" />
             </intent-filter>
+
             <meta-data
                 android:name="android.accessibilityservice"
                 android:resource="@xml/accessibility_service_config" />
         </service>
     </application>
+
 </manifest>
