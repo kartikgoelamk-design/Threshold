@@ -69,6 +69,7 @@ import java.util.Locale
 import java.util.Random
 import kotlin.math.PI
 import kotlin.math.cos
+import kotlin.math.hypot
 import kotlin.math.sin
 
 class MainActivity : ComponentActivity() {
@@ -226,17 +227,46 @@ private val SCENERY_WORLDS = listOf(
             WorldMilestone(1850, "WEST RIDGE", 0.66f),
             WorldMilestone(2960, "PEAK 1", 1.0f)
         ),
+        // Densely sampled along every S-bend of the painted dotted trail on world_1_sea_to_summit.png
         normalizedPath = listOf(
-            0.174f to 0.456f,
-            0.258f to 0.525f,
-            0.150f to 0.635f,
-            0.285f to 0.775f,
-            0.405f to 0.735f,
-            0.535f to 0.625f,
-            0.530f to 0.555f,
-            0.660f to 0.400f,
-            0.755f to 0.300f,
-            0.771f to 0.132f
+            0.174f to 0.456f, // River Mouth 0 M
+            0.205f to 0.464f,
+            0.236f to 0.482f,
+            0.256f to 0.508f,
+            0.260f to 0.538f,
+            0.242f to 0.566f,
+            0.205f to 0.588f,
+            0.172f to 0.612f,
+            0.154f to 0.642f,
+            0.164f to 0.676f,
+            0.194f to 0.708f,
+            0.228f to 0.736f,
+            0.256f to 0.762f,
+            0.285f to 0.775f, // Lower Lake 340 M
+            0.318f to 0.774f,
+            0.352f to 0.764f,
+            0.376f to 0.738f,
+            0.398f to 0.712f,
+            0.428f to 0.702f,
+            0.464f to 0.702f,
+            0.498f to 0.688f,
+            0.526f to 0.662f,
+            0.538f to 0.630f,
+            0.528f to 0.595f,
+            0.526f to 0.560f, // West Ridge 1,850 M
+            0.548f to 0.525f,
+            0.580f to 0.492f,
+            0.612f to 0.458f,
+            0.640f to 0.422f,
+            0.665f to 0.396f,
+            0.695f to 0.388f,
+            0.722f to 0.365f,
+            0.744f to 0.332f,
+            0.762f to 0.295f,
+            0.768f to 0.255f,
+            0.764f to 0.215f,
+            0.768f to 0.172f,
+            0.771f to 0.132f  // Peak 1 2,960 M
         )
     ),
     SceneryWorld(
@@ -251,14 +281,34 @@ private val SCENERY_WORLDS = listOf(
             WorldMilestone(4480, "FROST PASS", 0.68f),
             WorldMilestone(5230, "PEAK 2", 1.0f)
         ),
+        // Densely sampled along the winding ridge path on world_2_night_climb.png
         normalizedPath = listOf(
-            0.275f to 0.865f,
-            0.435f to 0.840f,
-            0.515f to 0.745f,
-            0.455f to 0.630f,
-            0.570f to 0.560f,
-            0.645f to 0.465f,
-            0.625f to 0.165f
+            0.275f to 0.865f, // Cloudline Camp 2,960 M
+            0.320f to 0.862f,
+            0.368f to 0.855f,
+            0.415f to 0.844f,
+            0.458f to 0.822f,
+            0.492f to 0.790f,
+            0.514f to 0.752f,
+            0.505f to 0.715f,
+            0.482f to 0.682f,
+            0.462f to 0.652f,
+            0.455f to 0.625f, // Starlight Ledge 3,720 M
+            0.478f to 0.598f,
+            0.514f to 0.580f,
+            0.555f to 0.566f,
+            0.594f to 0.546f,
+            0.624f to 0.518f,
+            0.642f to 0.485f,
+            0.644f to 0.455f, // Frost Pass 4,480 M
+            0.625f to 0.422f,
+            0.606f to 0.388f,
+            0.618f to 0.352f,
+            0.635f to 0.315f,
+            0.622f to 0.278f,
+            0.614f to 0.240f,
+            0.622f to 0.202f,
+            0.625f to 0.165f  // Peak 2 5,230 M
         )
     ),
     SceneryWorld(
@@ -273,14 +323,31 @@ private val SCENERY_WORLDS = listOf(
             WorldMilestone(7140, "SKYWARD SPINE", 0.68f),
             WorldMilestone(8163, "SUMMIT", 1.0f)
         ),
+        // Densely sampled along the golden ridge switchbacks on world_3_golden_ridge.png
         normalizedPath = listOf(
-            0.315f to 0.845f,
-            0.455f to 0.805f,
-            0.525f to 0.695f,
-            0.515f to 0.625f,
-            0.605f to 0.535f,
-            0.655f to 0.415f,
-            0.712f to 0.160f
+            0.315f to 0.845f, // Sunset Col 5,230 M
+            0.358f to 0.828f,
+            0.402f to 0.818f,
+            0.445f to 0.805f,
+            0.482f to 0.778f,
+            0.510f to 0.742f,
+            0.525f to 0.702f,
+            0.522f to 0.665f,
+            0.514f to 0.632f,
+            0.518f to 0.602f, // Amber Crest 6,180 M
+            0.532f to 0.562f,
+            0.558f to 0.542f,
+            0.592f to 0.538f,
+            0.618f to 0.512f,
+            0.640f to 0.478f,
+            0.656f to 0.442f,
+            0.655f to 0.408f, // Skyward Spine 7,140 M
+            0.668f to 0.372f,
+            0.684f to 0.335f,
+            0.696f to 0.295f,
+            0.705f to 0.252f,
+            0.710f to 0.206f,
+            0.712f to 0.160f  // Summit 8,163 M
         )
     )
 )
@@ -1477,11 +1544,12 @@ private fun SceneryArtworkWithTrail(
                 )
             }
 
-            val points = world.normalizedPath.map { (nx, ny) ->
+            val controlPoints = world.normalizedPath.map { (nx, ny) ->
                 Offset(offsetX + nx * drawnW, offsetY + ny * drawnH)
             }
+            val smoothCurvePoints = buildCatmullRomCurve(controlPoints, subdivisionsPerSegment = 10)
             drawActiveClimbOverlay(
-                points = points,
+                points = smoothCurvePoints,
                 progress = progress,
                 trailColor = world.trailColor,
                 pulse = pulse,
@@ -1492,9 +1560,45 @@ private fun SceneryArtworkWithTrail(
 }
 
 /**
- * World 1 (Sea to Summit): Diagonal golden sunshine rays, rolling ocean bay waves
- * strictly confined inside the bay water, drifting valley mist, gentle wind ribbons, and birds.
+ * Subdivides waypoints into a smooth Catmull-Rom spline so the glowing trail and climber dot
+ * hug every curve of the painted dotted trail seamlessly.
  */
+private fun buildCatmullRomCurve(
+    waypoints: List<Offset>,
+    subdivisionsPerSegment: Int = 10
+): List<Offset> {
+    if (waypoints.size < 2) return waypoints
+    val result = ArrayList<Offset>((waypoints.size - 1) * subdivisionsPerSegment + 1)
+    for (i in 0 until waypoints.lastIndex) {
+        val p0 = waypoints[(i - 1).coerceAtLeast(0)]
+        val p1 = waypoints[i]
+        val p2 = waypoints[i + 1]
+        val p3 = waypoints[(i + 2).coerceAtMost(waypoints.lastIndex)]
+
+        for (step in 0 until subdivisionsPerSegment) {
+            val t = step.toFloat() / subdivisionsPerSegment.toFloat()
+            val t2 = t * t
+            val t3 = t2 * t
+
+            val x = 0.5f * (
+                (2f * p1.x) +
+                    (-p0.x + p2.x) * t +
+                    (2f * p0.x - 5f * p1.x + 4f * p2.x - p3.x) * t2 +
+                    (-p0.x + 3f * p1.x - 3f * p2.x + p3.x) * t3
+                )
+            val y = 0.5f * (
+                (2f * p1.y) +
+                    (-p0.y + p2.y) * t +
+                    (2f * p0.y - 5f * p1.y + 4f * p2.y - p3.y) * t2 +
+                    (-p0.y + 3f * p1.y - 3f * p2.y + p3.y) * t3
+                )
+            result.add(Offset(x, y))
+        }
+    }
+    result.add(waypoints.last())
+    return result
+}
+
 private fun DrawScope.drawSeaToSummitAtmosphere(
     w: Float,
     h: Float,
@@ -1507,7 +1611,6 @@ private fun DrawScope.drawSeaToSummitAtmosphere(
     fast: Float,
     pulse: Float
 ) {
-    // Warm Diagonal Sunshine Beams from Upper-Left Sky
     val sunOrigin = Offset(w * 0.08f, -h * 0.08f)
     for (ray in 0..3) {
         val spread = ray * 0.14f + sin(slow * 2f * PI.toFloat()) * 0.02f
@@ -1529,7 +1632,6 @@ private fun DrawScope.drawSeaToSummitAtmosphere(
         )
     }
 
-    // Coastal Ocean Bay Waves locked strictly inside the water area (never crossing onto land)
     val bayAnchors = listOf(
         0.04f to 0.16f,
         0.10f to 0.21f,
@@ -1553,7 +1655,6 @@ private fun DrawScope.drawSeaToSummitAtmosphere(
         )
     }
 
-    // Drifting Soft Valley Clouds / Mist
     for (c in 0..2) {
         val cx = ((slow * 1.25f + c * 0.36f) % 1.35f - 0.18f) * w
         val cy = h * (0.24f + c * 0.14f)
@@ -1568,7 +1669,6 @@ private fun DrawScope.drawSeaToSummitAtmosphere(
         )
     }
 
-    // Moving Wind Ribbons across the Foothills
     for (i in 0..3) {
         val windProgress = (fast + i * 0.25f) % 1f
         val startX = (-0.15f + windProgress * 1.25f) * w
@@ -1590,7 +1690,6 @@ private fun DrawScope.drawSeaToSummitAtmosphere(
         )
     }
 
-    // Soaring Flock of Birds with Flapping Wings
     val birds = listOf(
         Triple(0.00f, 0.26f, 1.0f),
         Triple(0.04f, 0.23f, 0.85f),
@@ -1617,7 +1716,6 @@ private fun DrawScope.drawSeaToSummitAtmosphere(
         )
     }
 
-    // Subtle Summit Sunshine Sparkle
     drawCircle(
         color = Color(0x33FEF08A),
         radius = 18f * pulse,
@@ -1803,35 +1901,50 @@ private fun DrawScope.drawActiveClimbOverlay(
 ) {
     if (points.size < 2) return
 
-    val totalSegments = points.lastIndex
-    val exactPos = (progress.coerceIn(0f, 1f)) * totalSegments
-    val fullSegs = exactPos.toInt().coerceAtMost(totalSegments - 1)
-    val segFraction = exactPos - fullSegs
-
-    for (i in 0 until fullSegs) {
-        drawLine(
-            color = trailColor,
-            start = points[i],
-            end = points[i + 1],
-            strokeWidth = 6f,
-            cap = StrokeCap.Round
-        )
+    // Arc-length cumulative distances so the glowing trail & marker travel uniformly along curves
+    val cumDist = FloatArray(points.size)
+    var totalLen = 0f
+    for (i in 1 until points.size) {
+        totalLen += hypot(points[i].x - points[i - 1].x, points[i].y - points[i - 1].y)
+        cumDist[i] = totalLen
     }
 
-    val startPt = points[fullSegs]
-    val endPt = points[(fullSegs + 1).coerceAtMost(points.lastIndex)]
+    val clampedProgress = progress.coerceIn(0f, 1f)
+    val targetDist = clampedProgress * totalLen
+
+    var segIdx = 0
+    while (segIdx < points.lastIndex - 1 && cumDist[segIdx + 1] < targetDist) {
+        segIdx++
+    }
+
+    val segStartDist = cumDist[segIdx]
+    val segLen = (cumDist[segIdx + 1] - segStartDist).coerceAtLeast(0.0001f)
+    val segFraction = ((targetDist - segStartDist) / segLen).coerceIn(0f, 1f)
+
+    val startPt = points[segIdx]
+    val endPt = points[segIdx + 1]
     val currentMarker = Offset(
         x = startPt.x + (endPt.x - startPt.x) * segFraction,
         y = startPt.y + (endPt.y - startPt.y) * segFraction
     )
 
-    if (progress > 0f) {
-        drawLine(
+    if (clampedProgress > 0f) {
+        val completedPath = Path().apply {
+            moveTo(points[0].x, points[0].y)
+            for (i in 1..segIdx) {
+                lineTo(points[i].x, points[i].y)
+            }
+            lineTo(currentMarker.x, currentMarker.y)
+        }
+        drawPath(
+            path = completedPath,
+            color = trailColor.copy(alpha = 0.30f),
+            style = Stroke(width = 13f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        )
+        drawPath(
+            path = completedPath,
             color = trailColor,
-            start = startPt,
-            end = currentMarker,
-            strokeWidth = 6f,
-            cap = StrokeCap.Round
+            style = Stroke(width = 6f, cap = StrokeCap.Round, join = StrokeJoin.Round)
         )
     }
 
