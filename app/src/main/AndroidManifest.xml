@@ -10,7 +10,7 @@
         android:theme="@android:style/Theme.Material.NoActionBar">
 
         <activity
-            android:name="com.ferhatozcelik.jetpackcomposetemplate.MainActivity"
+            android:name="com.ferhatozcelik.jetpackcomposetemplate.ui.activitys.MainActivity"
             android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
@@ -19,7 +19,7 @@
         </activity>
 
         <activity
-            android:name="com.ferhatozcelik.jetpackcomposetemplate.GatekeeperActivity"
+            android:name="com.ferhatozcelik.jetpackcomposetemplate.ui.activitys.GatekeeperActivity"
             android:excludeFromRecents="true"
             android:exported="false"
             android:launchMode="singleTop"
@@ -27,7 +27,7 @@
             android:windowSoftInputMode="adjustResize" />
 
         <service
-            android:name="com.ferhatozcelik.jetpackcomposetemplate.AppBlockerService"
+            android:name="com.ferhatozcelik.jetpackcomposetemplate.ui.activitys.AppBlockerService"
             android:exported="true"
             android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
             <intent-filter>
