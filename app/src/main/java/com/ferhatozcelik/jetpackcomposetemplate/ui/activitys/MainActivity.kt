@@ -7,6 +7,7 @@ import android.content.Intent
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
+import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
 import android.provider.Settings
@@ -14,7 +15,7 @@ import android.view.accessibility.AccessibilityManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
-import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
@@ -22,6 +23,8 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -31,11 +34,14 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
@@ -63,10 +69,54 @@ import java.util.Random
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            overrideActivityTransition(
+                OVERRIDE_TRANSITION_OPEN,
+                android.R.anim.fade_in,
+                android.R.anim.fade_out
+            )
+            overrideActivityTransition(
+                OVERRIDE_TRANSITION_CLOSE,
+                android.R.anim.fade_in,
+                android.R.anim.fade_out
+            )
+        }
         setContent {
             ThresholdDashboardApp()
         }
     }
+}
+
+private val IosSpringSpec = spring<Float>(
+    dampingRatio = 0.82f,
+    stiffness = 380f
+)
+
+private fun Modifier.iosBounceClick(
+    enabled: Boolean = true,
+    scaleDown: Float = 0.95f,
+    onClick: () -> Unit
+): Modifier = composed {
+    var isPressed by remember { mutableStateOf(false) }
+    val scale by animateFloatAsState(
+        targetValue = if (isPressed && enabled) scaleDown else 1f,
+        animationSpec = spring(dampingRatio = 0.65f, stiffness = 500f),
+        label = "iosPressScale"
+    )
+
+    this
+        .scale(scale)
+        .pointerInput(enabled) {
+            if (!enabled) return@pointerInput
+            detectTapGestures(
+                onPress = {
+                    isPressed = true
+                    val released = tryAwaitRelease()
+                    isPressed = false
+                    if (released) onClick()
+                }
+            )
+        }
 }
 
 private object FocusJourneyStore {
@@ -78,7 +128,7 @@ private object FocusJourneyStore {
     private const val KEY_LAST_TICK_ELAPSED = "timer_last_tick_elapsed"
     private const val KEY_SESSION_REMAINING = "timer_session_remaining_sec"
 
-    const val SECONDS_PER_WORLD = 12 * 3600L // 12 hours per world
+    const val SECONDS_PER_WORLD = 12 * 3600L
 
     fun getTotalFocusSeconds(ctx: Context): Long =
         ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getLong(KEY_TOTAL_FOCUS_SEC, 0L)
@@ -234,11 +284,11 @@ private data class InstalledAppItem(
     val label: String
 )
 
-private fun computeContinuousAltitude(world: SceneryWorld, progressInWorld: Float): Int {
+private fun computeContinuousAltitude(world: SceneryWorld, progressInWorld: Float): Float {
     val p = progressInWorld.coerceIn(0f, 1f)
     val ms = world.milestones
-    if (p <= 0f) return ms.first().altitudeMeters
-    if (p >= 1f) return ms.last().altitudeMeters
+    if (p <= 0f) return ms.first().altitudeMeters.toFloat()
+    if (p >= 1f) return ms.last().altitudeMeters.toFloat()
 
     for (i in 0 until ms.lastIndex) {
         val start = ms[i]
@@ -246,10 +296,10 @@ private fun computeContinuousAltitude(world: SceneryWorld, progressInWorld: Floa
         if (p in start.fraction..end.fraction) {
             val span = (end.fraction - start.fraction).coerceAtLeast(0.0001f)
             val localT = ((p - start.fraction) / span).coerceIn(0f, 1f)
-            return (start.altitudeMeters + (end.altitudeMeters - start.altitudeMeters) * localT).toInt()
+            return start.altitudeMeters + (end.altitudeMeters - start.altitudeMeters) * localT
         }
     }
-    return ms.last().altitudeMeters
+    return ms.last().altitudeMeters.toFloat()
 }
 
 private fun formatMeters(meters: Int): String =
@@ -414,227 +464,316 @@ private fun ThresholdDashboardApp() {
 
     if (isFullScreen) {
         BackHandler { isFullScreen = false }
-        FullScreenFocusView(
-            world = SCENERY_WORLDS[selectedWorldIndex.coerceIn(0, 2)],
-            totalFocusSeconds = totalFocusSeconds,
-            sessionRemainingSec = sessionRemainingSec,
-            presetMinutes = presetMinutes,
-            isTimerRunning = isTimerRunning,
-            brownNoiseEnabled = brownNoiseEnabled,
-            onToggleBrownNoise = { brownNoiseEnabled = !brownNoiseEnabled },
-            onToggleTimer = {
-                isTimerRunning = !isTimerRunning
-                FocusJourneyStore.saveTimerState(ctx, isTimerRunning, sessionRemainingSec)
-            },
-            onResetTimer = {
-                isTimerRunning = false
-                sessionRemainingSec = presetMinutes * 60
-                FocusJourneyStore.saveTimerState(ctx, false, sessionRemainingSec)
-            },
-            onExitFullScreen = { isFullScreen = false }
-        )
-        return
     }
 
-    Surface(
-        modifier = Modifier.fillMaxSize(),
-        color = Color(0xFF06080E)
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .statusBarsPadding()
-                .navigationBarsPadding()
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Column {
-                    Text(
-                        text = "THRESHOLD",
-                        color = Color(0xFF93C5FD),
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 2.2.sp
+    // Fluid iOS-style spring morph between Dashboard and Full-Screen Scenery
+    AnimatedContent(
+        targetState = isFullScreen,
+        transitionSpec = {
+            if (targetState) {
+                (fadeIn(tween(340, easing = FastOutSlowInEasing)) +
+                    scaleIn(initialScale = 0.92f, animationSpec = IosSpringSpec))
+                    .togetherWith(fadeOut(tween(240)))
+            } else {
+                (fadeIn(tween(300)) +
+                    scaleIn(initialScale = 1.04f, animationSpec = IosSpringSpec))
+                    .togetherWith(
+                        fadeOut(tween(260)) +
+                            scaleOut(targetScale = 0.94f, animationSpec = IosSpringSpec)
                     )
-                    Text(
-                        text = "Focus & Gatekeeper",
-                        color = Color.White,
-                        fontSize = 22.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-
-                val totalHrs = totalFocusSeconds / 3600.0
-                Surface(
-                    shape = RoundedCornerShape(999.dp),
-                    color = Color(0xFF101624),
-                    border = BorderStroke(
-                        1.dp,
-                        Brush.horizontalGradient(listOf(Color(0x6638BDF8), Color(0x66C084FC)))
-                    )
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(7.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(8.dp)
-                                .clip(CircleShape)
-                                .background(if (isTimerRunning) Color(0xFF34D399) else Color(0xFF38BDF8))
-                        )
-                        Text(
-                            text = String.format(Locale.getDefault(), "%.1f / 36 hrs", totalHrs),
-                            color = Color.White,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    }
-                }
             }
-
-            if (!serviceEnabled) {
-                Surface(
+        },
+        label = "fullScreenMorph"
+    ) { fullScreenActive ->
+        if (fullScreenActive) {
+            FullScreenFocusView(
+                world = SCENERY_WORLDS[selectedWorldIndex.coerceIn(0, 2)],
+                totalFocusSeconds = totalFocusSeconds,
+                sessionRemainingSec = sessionRemainingSec,
+                presetMinutes = presetMinutes,
+                isTimerRunning = isTimerRunning,
+                brownNoiseEnabled = brownNoiseEnabled,
+                onToggleBrownNoise = { brownNoiseEnabled = !brownNoiseEnabled },
+                onToggleTimer = {
+                    isTimerRunning = !isTimerRunning
+                    FocusJourneyStore.saveTimerState(ctx, isTimerRunning, sessionRemainingSec)
+                },
+                onResetTimer = {
+                    isTimerRunning = false
+                    sessionRemainingSec = presetMinutes * 60
+                    FocusJourneyStore.saveTimerState(ctx, false, sessionRemainingSec)
+                },
+                onExitFullScreen = { isFullScreen = false }
+            )
+        } else {
+            Surface(
+                modifier = Modifier.fillMaxSize(),
+                color = Color(0xFF06080E)
+            ) {
+                Column(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 20.dp, vertical = 4.dp)
-                        .clickable {
-                            ctx.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-                        },
-                    shape = RoundedCornerShape(16.dp),
-                    color = Color(0x33F43F5E),
-                    border = BorderStroke(1.dp, Color(0x80FB7185))
+                        .fillMaxSize()
+                        .statusBarsPadding()
+                        .navigationBarsPadding()
                 ) {
                     Row(
-                        modifier = Modifier.padding(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 20.dp, vertical = 14.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
+                        Column {
                             Text(
-                                text = "Gatekeeper Service Paused",
-                                color = Color(0xFFFDA4AF),
-                                fontSize = 13.sp,
+                                text = "THRESHOLD",
+                                color = Color(0xFF93C5FD),
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = 2.2.sp
+                            )
+                            Text(
+                                text = "Focus & Gatekeeper",
+                                color = Color.White,
+                                fontSize = 22.sp,
                                 fontWeight = FontWeight.Bold
                             )
-                            Text(
-                                text = "Tap here to enable Threshold in Accessibility Settings",
-                                color = Color(0xFFE2E8F0),
-                                fontSize = 12.sp
+                        }
+
+                        val totalHrs = totalFocusSeconds / 3600.0
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = Color(0xFF101624),
+                            border = BorderStroke(
+                                1.dp,
+                                Brush.horizontalGradient(listOf(Color(0x6638BDF8), Color(0x66C084FC)))
+                            )
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(7.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(8.dp)
+                                        .clip(CircleShape)
+                                        .background(if (isTimerRunning) Color(0xFF34D399) else Color(0xFF38BDF8))
+                                )
+                                Text(
+                                    text = String.format(Locale.getDefault(), "%.1f / 36 hrs", totalHrs),
+                                    color = Color.White,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
+                    }
+
+                    AnimatedVisibility(
+                        visible = !serviceEnabled,
+                        enter = expandVertically(spring(dampingRatio = 0.85f, stiffness = 400f)) + fadeIn(),
+                        exit = shrinkVertically() + fadeOut()
+                    ) {
+                        Surface(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 20.dp, vertical = 4.dp)
+                                .iosBounceClick {
+                                    ctx.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                                },
+                            shape = RoundedCornerShape(16.dp),
+                            color = Color(0x33F43F5E),
+                            border = BorderStroke(1.dp, Color(0x80FB7185))
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Gatekeeper Service Paused",
+                                        color = Color(0xFFFDA4AF),
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        text = "Tap here to enable Threshold in Accessibility Settings",
+                                        color = Color(0xFFE2E8F0),
+                                        fontSize = 12.sp
+                                    )
+                                }
+                                Text(
+                                    text = "Enable →",
+                                    color = Color.White,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 13.sp
+                                )
+                            }
+                        }
+                    }
+
+                    // iOS Segmented Control with Spring-Animated Sliding Pill
+                    IosSlidingSegmentedBar(
+                        items = listOf("Focus Ascent", "Blocked Apps", "AI Memory"),
+                        selectedIndex = selectedTab,
+                        onSelect = { selectedTab = it },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 20.dp, vertical = 8.dp)
+                    )
+
+                    AnimatedContent(
+                        targetState = selectedTab,
+                        transitionSpec = {
+                            val dir = if (targetState > initialState) 1 else -1
+                            (slideInHorizontally(
+                                animationSpec = spring(dampingRatio = 0.86f, stiffness = 420f),
+                                initialOffsetX = { fullWidth -> dir * (fullWidth / 5) }
+                            ) + fadeIn(tween(220)))
+                                .togetherWith(
+                                    slideOutHorizontally(
+                                        animationSpec = spring(dampingRatio = 0.86f, stiffness = 420f),
+                                        targetOffsetX = { fullWidth -> -dir * (fullWidth / 5) }
+                                    ) + fadeOut(tween(180))
+                                )
+                        },
+                        label = "tabTransition"
+                    ) { tab ->
+                        when (tab) {
+                            0 -> FocusAscentTab(
+                                totalFocusSeconds = totalFocusSeconds,
+                                unlockedWorldMax = unlockedWorldMax,
+                                selectedWorldIndex = selectedWorldIndex,
+                                onSelectWorld = { idx ->
+                                    if (idx <= unlockedWorldMax) {
+                                        selectedWorldIndex = idx
+                                        FocusJourneyStore.setSelectedWorld(ctx, idx)
+                                    }
+                                },
+                                presetMinutes = presetMinutes,
+                                onSelectPreset = { mins ->
+                                    if (!isTimerRunning) {
+                                        presetMinutes = mins
+                                        sessionRemainingSec = mins * 60
+                                        FocusJourneyStore.setPresetMinutes(ctx, mins)
+                                        FocusJourneyStore.saveTimerState(ctx, false, sessionRemainingSec)
+                                    }
+                                },
+                                sessionRemainingSec = sessionRemainingSec,
+                                isTimerRunning = isTimerRunning,
+                                brownNoiseEnabled = brownNoiseEnabled,
+                                onToggleBrownNoise = { brownNoiseEnabled = !brownNoiseEnabled },
+                                onToggleTimer = {
+                                    isTimerRunning = !isTimerRunning
+                                    FocusJourneyStore.saveTimerState(ctx, isTimerRunning, sessionRemainingSec)
+                                },
+                                onResetTimer = {
+                                    isTimerRunning = false
+                                    sessionRemainingSec = presetMinutes * 60
+                                    FocusJourneyStore.saveTimerState(ctx, false, sessionRemainingSec)
+                                },
+                                onEnterFullScreen = { isFullScreen = true }
+                            )
+
+                            1 -> BlockedAppsTab(
+                                apps = installedApps,
+                                blockedPackages = blockedPackages,
+                                searchQuery = searchQuery,
+                                onSearchChange = { searchQuery = it },
+                                onTogglePackage = { pkg ->
+                                    GatekeeperEngine.togglePackage(ctx, pkg)
+                                    blockedPackages = GatekeeperEngine.getBlockedPackages(ctx)
+                                }
+                            )
+
+                            2 -> AiMemoryTab(
+                                apiKey = apiKey,
+                                onApiKeyChange = { apiKey = it; savedBanner = false },
+                                goal = goalText,
+                                onGoalChange = { goalText = it; savedBanner = false },
+                                strictness = strictness,
+                                onStrictnessChange = { level ->
+                                    strictness = level
+                                    GatekeeperEngine.setStrictness(ctx, level)
+                                },
+                                recentMemory = GatekeeperEngine.getRecentMemory(ctx),
+                                savedBanner = savedBanner,
+                                onSave = {
+                                    GatekeeperEngine.setApiKey(ctx, apiKey)
+                                    GatekeeperEngine.setGoal(ctx, goalText)
+                                    savedBanner = true
+                                }
                             )
                         }
-                        Text(
-                            text = "Enable →",
-                            color = Color.White,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 13.sp
-                        )
                     }
                 }
             }
+        }
+    }
+}
 
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 8.dp)
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(Color(0xFF0E1320))
-                    .border(1.dp, Color(0xFF1E273B), RoundedCornerShape(16.dp))
-                    .padding(4.dp),
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                listOf("Focus Ascent", "Blocked Apps", "AI Memory").forEachIndexed { idx, label ->
-                    val active = selectedTab == idx
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(if (active) Color(0xFF1D283E) else Color.Transparent)
-                            .clickable { selectedTab = idx }
-                            .padding(vertical = 10.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = label,
-                            color = if (active) Color.White else Color(0xFF64748B),
-                            fontSize = 13.sp,
-                            fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
-                        )
-                    }
+@Composable
+private fun IosSlidingSegmentedBar(
+    items: List<String>,
+    selectedIndex: Int,
+    onSelect: (Int) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    BoxWithConstraints(
+        modifier = modifier
+            .clip(RoundedCornerShape(16.dp))
+            .background(Color(0xFF0E1320))
+            .border(1.dp, Color(0xFF1E273B), RoundedCornerShape(16.dp))
+            .padding(4.dp)
+    ) {
+        val tabWidth = maxWidth / items.size
+        val indicatorOffset by animateDpAsState(
+            targetValue = tabWidth * selectedIndex,
+            animationSpec = spring(dampingRatio = 0.80f, stiffness = 420f),
+            label = "pillOffset"
+        )
+
+        // Sliding Glass Capsule
+        Box(
+            modifier = Modifier
+                .offset(x = indicatorOffset)
+                .width(tabWidth)
+                .height(38.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(
+                    Brush.verticalGradient(
+                        listOf(Color(0xFF24324D), Color(0xFF1A2438))
+                    )
+                )
+                .border(1.dp, Color(0x33FFFFFF), RoundedCornerShape(12.dp))
+        )
+
+        Row(modifier = Modifier.fillMaxWidth()) {
+            items.forEachIndexed { idx, label ->
+                val active = selectedIndex == idx
+                val textColor by animateColorAsState(
+                    targetValue = if (active) Color.White else Color(0xFF64748B),
+                    animationSpec = tween(220),
+                    label = "tabTextColor"
+                )
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(38.dp)
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null
+                        ) { onSelect(idx) },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = label,
+                        color = textColor,
+                        fontSize = 13.sp,
+                        fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
+                    )
                 }
-            }
-
-            when (selectedTab) {
-                0 -> FocusAscentTab(
-                    totalFocusSeconds = totalFocusSeconds,
-                    unlockedWorldMax = unlockedWorldMax,
-                    selectedWorldIndex = selectedWorldIndex,
-                    onSelectWorld = { idx ->
-                        if (idx <= unlockedWorldMax) {
-                            selectedWorldIndex = idx
-                            FocusJourneyStore.setSelectedWorld(ctx, idx)
-                        }
-                    },
-                    presetMinutes = presetMinutes,
-                    onSelectPreset = { mins ->
-                        if (!isTimerRunning) {
-                            presetMinutes = mins
-                            sessionRemainingSec = mins * 60
-                            FocusJourneyStore.setPresetMinutes(ctx, mins)
-                            FocusJourneyStore.saveTimerState(ctx, false, sessionRemainingSec)
-                        }
-                    },
-                    sessionRemainingSec = sessionRemainingSec,
-                    isTimerRunning = isTimerRunning,
-                    brownNoiseEnabled = brownNoiseEnabled,
-                    onToggleBrownNoise = { brownNoiseEnabled = !brownNoiseEnabled },
-                    onToggleTimer = {
-                        isTimerRunning = !isTimerRunning
-                        FocusJourneyStore.saveTimerState(ctx, isTimerRunning, sessionRemainingSec)
-                    },
-                    onResetTimer = {
-                        isTimerRunning = false
-                        sessionRemainingSec = presetMinutes * 60
-                        FocusJourneyStore.saveTimerState(ctx, false, sessionRemainingSec)
-                    },
-                    onEnterFullScreen = { isFullScreen = true }
-                )
-
-                1 -> BlockedAppsTab(
-                    apps = installedApps,
-                    blockedPackages = blockedPackages,
-                    searchQuery = searchQuery,
-                    onSearchChange = { searchQuery = it },
-                    onTogglePackage = { pkg ->
-                        GatekeeperEngine.togglePackage(ctx, pkg)
-                        blockedPackages = GatekeeperEngine.getBlockedPackages(ctx)
-                    }
-                )
-
-                2 -> AiMemoryTab(
-                    apiKey = apiKey,
-                    onApiKeyChange = { apiKey = it; savedBanner = false },
-                    goal = goalText,
-                    onGoalChange = { goalText = it; savedBanner = false },
-                    strictness = strictness,
-                    onStrictnessChange = { level ->
-                        strictness = level
-                        GatekeeperEngine.setStrictness(ctx, level)
-                    },
-                    recentMemory = GatekeeperEngine.getRecentMemory(ctx),
-                    savedBanner = savedBanner,
-                    onSave = {
-                        GatekeeperEngine.setApiKey(ctx, apiKey)
-                        GatekeeperEngine.setGoal(ctx, goalText)
-                        savedBanner = true
-                    }
-                )
             }
         }
     }
@@ -654,11 +793,17 @@ private fun FullScreenFocusView(
     onExitFullScreen: () -> Unit
 ) {
     val worldStartSec = world.index * FocusJourneyStore.SECONDS_PER_WORLD
-    val progressInWorld = ((totalFocusSeconds - worldStartSec).coerceIn(0L, FocusJourneyStore.SECONDS_PER_WORLD)
+    val targetProgress = ((totalFocusSeconds - worldStartSec).coerceIn(0L, FocusJourneyStore.SECONDS_PER_WORLD)
         .toFloat() / FocusJourneyStore.SECONDS_PER_WORLD.toFloat()).coerceIn(0f, 1f)
 
-    val liveAltitude = computeContinuousAltitude(world, progressInWorld)
-    val nextMilestone = world.milestones.firstOrNull { progressInWorld < it.fraction }
+    val smoothProgress by animateFloatAsState(
+        targetValue = targetProgress,
+        animationSpec = tween(durationMillis = 900, easing = FastOutSlowInEasing),
+        label = "fullSmoothProgress"
+    )
+
+    val liveAltitude = computeContinuousAltitude(world, smoothProgress).toInt()
+    val nextMilestone = world.milestones.firstOrNull { smoothProgress < it.fraction }
 
     val mins = sessionRemainingSec / 60
     val secs = sessionRemainingSec % 60
@@ -671,7 +816,7 @@ private fun FullScreenFocusView(
     ) {
         SceneryArtworkWithTrail(
             world = world,
-            progress = progressInWorld,
+            progress = smoothProgress,
             isRunning = isTimerRunning,
             modifier = Modifier.fillMaxSize()
         )
@@ -716,7 +861,7 @@ private fun FullScreenFocusView(
             ) {
                 for (seg in 0..3) {
                     val segStart = seg * 0.25f
-                    val segFill = ((progressInWorld - segStart) / 0.25f).coerceIn(0f, 1f)
+                    val segFill = ((smoothProgress - segStart) / 0.25f).coerceIn(0f, 1f)
                     Box(
                         modifier = Modifier
                             .weight(1f)
@@ -757,7 +902,7 @@ private fun FullScreenFocusView(
             )
         }
 
-        // Tiny Cross ('✕') in the Upper-Right Corner to Exit Full Screen
+        // Tiny Cross ('✕') in the Upper-Right Corner
         Box(
             modifier = Modifier
                 .align(Alignment.TopEnd)
@@ -766,7 +911,7 @@ private fun FullScreenFocusView(
                 .clip(CircleShape)
                 .background(Color(0x66090D16))
                 .border(1.dp, Color(0x4DFFFFFF), CircleShape)
-                .clickable { onExitFullScreen() },
+                .iosBounceClick(scaleDown = 0.88f) { onExitFullScreen() },
             contentAlignment = Alignment.Center
         ) {
             Text(
@@ -785,10 +930,14 @@ private fun FullScreenFocusView(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
+            val noiseBg by animateColorAsState(
+                if (brownNoiseEnabled) Color(0x6610B981) else Color(0x66090D16),
+                label = "fsNoiseBg"
+            )
             Surface(
-                modifier = Modifier.clickable { onToggleBrownNoise() },
+                modifier = Modifier.iosBounceClick { onToggleBrownNoise() },
                 shape = RoundedCornerShape(999.dp),
-                color = if (brownNoiseEnabled) Color(0x6610B981) else Color(0x66090D16),
+                color = noiseBg,
                 border = BorderStroke(
                     1.dp,
                     if (brownNoiseEnabled) Color(0xFF34D399) else Color(0x4DFFFFFF)
@@ -804,28 +953,49 @@ private fun FullScreenFocusView(
             }
 
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                if (sessionRemainingSec != presetMinutes * 60 || isTimerRunning) {
-                    OutlinedButton(
-                        onClick = onResetTimer,
+                AnimatedVisibility(
+                    visible = sessionRemainingSec != presetMinutes * 60 || isTimerRunning,
+                    enter = fadeIn(tween(200)) + scaleIn(initialScale = 0.85f, animationSpec = IosSpringSpec),
+                    exit = fadeOut(tween(150)) + scaleOut(targetScale = 0.85f)
+                ) {
+                    Surface(
+                        modifier = Modifier.iosBounceClick { onResetTimer() },
                         shape = RoundedCornerShape(14.dp),
+                        color = Color(0x4D090D16),
                         border = BorderStroke(1.dp, Color(0x80FFFFFF))
                     ) {
-                        Text("Reset", color = Color.White, fontSize = 13.sp)
+                        Text(
+                            text = "Reset",
+                            color = Color.White,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 11.dp)
+                        )
                     }
                 }
 
-                Button(
-                    onClick = onToggleTimer,
+                val actionBg by animateColorAsState(
+                    if (isTimerRunning) Color(0xFFF43F5E) else Color.White,
+                    animationSpec = tween(250),
+                    label = "fsActionBg"
+                )
+                val actionTextColor by animateColorAsState(
+                    if (isTimerRunning) Color.White else Color(0xFF07090F),
+                    animationSpec = tween(250),
+                    label = "fsActionText"
+                )
+
+                Surface(
+                    modifier = Modifier.iosBounceClick { onToggleTimer() },
                     shape = RoundedCornerShape(14.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = if (isTimerRunning) Color(0xFFF43F5E) else Color.White
-                    )
+                    color = actionBg
                 ) {
                     Text(
                         text = if (isTimerRunning) "Pause" else "Start Climb",
-                        color = if (isTimerRunning) Color.White else Color(0xFF07090F),
+                        color = actionTextColor,
                         fontWeight = FontWeight.Bold,
-                        fontSize = 13.sp
+                        fontSize = 13.sp,
+                        modifier = Modifier.padding(horizontal = 22.dp, vertical = 11.dp)
                     )
                 }
             }
@@ -851,11 +1021,18 @@ private fun FocusAscentTab(
 ) {
     val world = SCENERY_WORLDS[selectedWorldIndex.coerceIn(0, 2)]
     val worldStartSec = selectedWorldIndex * FocusJourneyStore.SECONDS_PER_WORLD
-    val progressInWorld = ((totalFocusSeconds - worldStartSec).coerceIn(0L, FocusJourneyStore.SECONDS_PER_WORLD)
+    val targetProgress = ((totalFocusSeconds - worldStartSec).coerceIn(0L, FocusJourneyStore.SECONDS_PER_WORLD)
         .toFloat() / FocusJourneyStore.SECONDS_PER_WORLD.toFloat()).coerceIn(0f, 1f)
 
-    val liveAltitude = computeContinuousAltitude(world, progressInWorld)
-    val nextMilestone = world.milestones.firstOrNull { progressInWorld < it.fraction }
+    // Smoothly eases every second & when switching worlds
+    val smoothProgress by animateFloatAsState(
+        targetValue = targetProgress,
+        animationSpec = tween(durationMillis = 900, easing = FastOutSlowInEasing),
+        label = "cardSmoothProgress"
+    )
+
+    val liveAltitude = computeContinuousAltitude(world, smoothProgress).toInt()
+    val nextMilestone = world.milestones.firstOrNull { smoothProgress < it.fraction }
 
     val mins = sessionRemainingSec / 60
     val secs = sessionRemainingSec % 60
@@ -876,14 +1053,20 @@ private fun FocusAscentTab(
                     val selected = w.index == selectedWorldIndex
                     val borderColor by animateColorAsState(
                         if (selected) w.accent else if (unlocked) Color(0xFF28344E) else Color(0xFF151B28),
+                        animationSpec = tween(250),
                         label = "worldBorder"
+                    )
+                    val cardBg by animateColorAsState(
+                        if (selected) Color(0xFF131B2E) else Color(0xFF0C101A),
+                        animationSpec = tween(250),
+                        label = "worldBg"
                     )
                     Surface(
                         modifier = Modifier
                             .weight(1f)
-                            .clickable(enabled = unlocked) { onSelectWorld(w.index) },
+                            .iosBounceClick(enabled = unlocked) { onSelectWorld(w.index) },
                         shape = RoundedCornerShape(16.dp),
-                        color = if (selected) Color(0xFF131B2E) else Color(0xFF0C101A),
+                        color = cardBg,
                         border = BorderStroke(if (selected) 1.5.dp else 1.dp, borderColor)
                     ) {
                         Column(modifier = Modifier.padding(12.dp)) {
@@ -917,12 +1100,19 @@ private fun FocusAscentTab(
                     .clip(RoundedCornerShape(28.dp))
                     .border(1.dp, Color(0xFF28354F), RoundedCornerShape(28.dp))
             ) {
-                SceneryArtworkWithTrail(
-                    world = world,
-                    progress = progressInWorld,
-                    isRunning = isTimerRunning,
-                    modifier = Modifier.fillMaxSize()
-                )
+                // Smooth cross-fade when switching between Peak 1, Peak 2, and Summit
+                Crossfade(
+                    targetState = world,
+                    animationSpec = tween(durationMillis = 480, easing = FastOutSlowInEasing),
+                    label = "worldCrossfade"
+                ) { activeWorld ->
+                    SceneryArtworkWithTrail(
+                        world = activeWorld,
+                        progress = smoothProgress,
+                        isRunning = isTimerRunning,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
 
                 Box(
                     modifier = Modifier
@@ -964,7 +1154,7 @@ private fun FocusAscentTab(
                     ) {
                         for (seg in 0..3) {
                             val segStart = seg * 0.25f
-                            val segFill = ((progressInWorld - segStart) / 0.25f).coerceIn(0f, 1f)
+                            val segFill = ((smoothProgress - segStart) / 0.25f).coerceIn(0f, 1f)
                             Box(
                                 modifier = Modifier
                                     .weight(1f)
@@ -1011,10 +1201,14 @@ private fun FocusAscentTab(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    val noiseBg by animateColorAsState(
+                        if (brownNoiseEnabled) Color(0x6610B981) else Color(0x73090D16),
+                        label = "cardNoiseBg"
+                    )
                     Surface(
-                        modifier = Modifier.clickable { onToggleBrownNoise() },
+                        modifier = Modifier.iosBounceClick { onToggleBrownNoise() },
                         shape = RoundedCornerShape(999.dp),
-                        color = if (brownNoiseEnabled) Color(0x6610B981) else Color(0x73090D16),
+                        color = noiseBg,
                         border = BorderStroke(
                             1.dp,
                             if (brownNoiseEnabled) Color(0xFF34D399) else Color(0x4DFFFFFF)
@@ -1035,7 +1229,7 @@ private fun FocusAscentTab(
                             .clip(CircleShape)
                             .background(Color(0x73090D16))
                             .border(1.dp, Color(0x4DFFFFFF), CircleShape)
-                            .clickable { onEnterFullScreen() },
+                            .iosBounceClick(scaleDown = 0.88f) { onEnterFullScreen() },
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
@@ -1063,10 +1257,14 @@ private fun FocusAscentTab(
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         listOf(25, 50, 90).forEach { minsOption ->
                             val active = presetMinutes == minsOption
+                            val chipBg by animateColorAsState(
+                                if (active) Color(0x4DFFFFFF) else Color(0x590F172A),
+                                label = "presetBg"
+                            )
                             Surface(
-                                modifier = Modifier.clickable { onSelectPreset(minsOption) },
+                                modifier = Modifier.iosBounceClick { onSelectPreset(minsOption) },
                                 shape = RoundedCornerShape(10.dp),
-                                color = if (active) Color(0x4DFFFFFF) else Color(0x590F172A),
+                                color = chipBg,
                                 border = BorderStroke(
                                     1.dp,
                                     if (active) Color.White else Color(0x40FFFFFF)
@@ -1084,30 +1282,49 @@ private fun FocusAscentTab(
                     }
 
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (sessionRemainingSec != presetMinutes * 60 || isTimerRunning) {
-                            OutlinedButton(
-                                onClick = onResetTimer,
+                        AnimatedVisibility(
+                            visible = sessionRemainingSec != presetMinutes * 60 || isTimerRunning,
+                            enter = fadeIn(tween(200)) + scaleIn(initialScale = 0.85f, animationSpec = IosSpringSpec),
+                            exit = fadeOut(tween(150)) + scaleOut(targetScale = 0.85f)
+                        ) {
+                            Surface(
+                                modifier = Modifier.iosBounceClick { onResetTimer() },
                                 shape = RoundedCornerShape(14.dp),
-                                border = BorderStroke(1.dp, Color(0x80FFFFFF)),
-                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)
+                                color = Color(0x4D090D16),
+                                border = BorderStroke(1.dp, Color(0x80FFFFFF))
                             ) {
-                                Text("Reset", color = Color.White, fontSize = 13.sp)
+                                Text(
+                                    text = "Reset",
+                                    color = Color.White,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                                )
                             }
                         }
 
-                        Button(
-                            onClick = onToggleTimer,
+                        val actionBg by animateColorAsState(
+                            if (isTimerRunning) Color(0xFFF43F5E) else Color.White,
+                            animationSpec = tween(250),
+                            label = "cardActionBg"
+                        )
+                        val actionTextColor by animateColorAsState(
+                            if (isTimerRunning) Color.White else Color(0xFF07090F),
+                            animationSpec = tween(250),
+                            label = "cardActionText"
+                        )
+
+                        Surface(
+                            modifier = Modifier.iosBounceClick { onToggleTimer() },
                             shape = RoundedCornerShape(14.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = if (isTimerRunning) Color(0xFFF43F5E) else Color.White
-                            ),
-                            contentPadding = PaddingValues(horizontal = 22.dp, vertical = 10.dp)
+                            color = actionBg
                         ) {
                             Text(
                                 text = if (isTimerRunning) "Pause" else "Start Climb",
-                                color = if (isTimerRunning) Color.White else Color(0xFF07090F),
+                                color = actionTextColor,
                                 fontWeight = FontWeight.Bold,
-                                fontSize = 13.sp
+                                fontSize = 13.sp,
+                                modifier = Modifier.padding(horizontal = 22.dp, vertical = 10.dp)
                             )
                         }
                     }
@@ -1134,7 +1351,7 @@ private fun FocusAscentTab(
                         letterSpacing = 1.2.sp
                     )
                     world.milestones.forEach { m ->
-                        val reached = progressInWorld >= m.fraction
+                        val reached = smoothProgress >= m.fraction
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
@@ -1180,9 +1397,9 @@ private fun SceneryArtworkWithTrail(
 ) {
     val infinite = rememberInfiniteTransition(label = "climberBeacon")
     val pulse by infinite.animateFloat(
-        initialValue = 0.75f,
-        targetValue = 1.38f,
-        animationSpec = infiniteRepeatable(tween(1400, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+        initialValue = 0.78f,
+        targetValue = 1.42f,
+        animationSpec = infiniteRepeatable(tween(1500, easing = FastOutSlowInEasing), RepeatMode.Reverse),
         label = "pulse"
     )
     val painter = painterResource(id = world.drawableRes)
@@ -1263,7 +1480,7 @@ private fun DrawScope.drawActiveClimbOverlay(
     }
 
     drawCircle(
-        color = trailColor.copy(alpha = if (isRunning) 0.42f else 0.25f),
+        color = trailColor.copy(alpha = if (isRunning) 0.44f else 0.28f),
         radius = 22f * (if (isRunning) pulse else 1f),
         center = currentMarker
     )
@@ -1331,7 +1548,7 @@ private fun BlockedAppsTab(
                 Surface(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable { onTogglePackage(app.packageName) },
+                        .iosBounceClick(scaleDown = 0.98f) { onTogglePackage(app.packageName) },
                     shape = RoundedCornerShape(16.dp),
                     color = if (isBlocked) Color(0xFF131B2E) else Color(0xFF0C101A),
                     border = BorderStroke(
@@ -1457,7 +1674,7 @@ private fun AiMemoryTab(
                             Surface(
                                 modifier = Modifier
                                     .weight(1f)
-                                    .clickable { onStrictnessChange(level) },
+                                    .iosBounceClick { onStrictnessChange(level) },
                                 shape = RoundedCornerShape(12.dp),
                                 color = if (active) Color(0xFF2563EB) else Color(0xFF131A29),
                                 border = BorderStroke(
@@ -1480,16 +1697,24 @@ private fun AiMemoryTab(
                         }
                     }
 
-                    Button(
-                        onClick = onSave,
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .iosBounceClick { onSave() },
                         shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF3B82F6))
+                        color = Color(0xFF3B82F6)
                     ) {
-                        Text(
-                            text = if (savedBanner) "Saved ✓" else "Save Configuration",
-                            fontWeight = FontWeight.Bold
-                        )
+                        Box(
+                            modifier = Modifier.padding(vertical = 13.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = if (savedBanner) "Saved ✓" else "Save Configuration",
+                                color = Color.White,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 14.sp
+                            )
+                        }
                     }
                 }
             }
