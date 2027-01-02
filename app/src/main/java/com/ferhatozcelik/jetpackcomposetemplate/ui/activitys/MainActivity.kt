@@ -3,12 +3,14 @@ package com.ferhatozcelik.jetpackcomposetemplate.ui.activitys
 import android.accessibilityservice.AccessibilityServiceInfo
 import android.content.Context
 import android.content.Intent
+import android.graphics.BitmapFactory
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.view.accessibility.AccessibilityManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.annotation.DrawableRes
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.Canvas
@@ -33,13 +35,11 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.*
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -72,6 +72,41 @@ class MainActivity : ComponentActivity() {
         }
         setContent {
             ThresholdApp()
+        }
+    }
+}
+
+@Composable
+private fun rememberSampledSceneryBitmap(
+    @DrawableRes resId: Int,
+    maxDimension: Int = 1080
+): ImageBitmap? {
+    val ctx = LocalContext.current
+    return remember(resId, maxDimension) {
+        try {
+            val boundsOpts = BitmapFactory.Options().apply {
+                inJustDecodeBounds = true
+            }
+            BitmapFactory.decodeResource(ctx.resources, resId, boundsOpts)
+
+            var sampleSize = 1
+            val srcW = boundsOpts.outWidth
+            val srcH = boundsOpts.outHeight
+            if (srcW > maxDimension || srcH > maxDimension) {
+                val halfW = srcW / 2
+                val halfH = srcH / 2
+                while ((halfW / sampleSize) >= maxDimension && (halfH / sampleSize) >= maxDimension) {
+                    sampleSize *= 2
+                }
+            }
+
+            val decodeOpts = BitmapFactory.Options().apply {
+                inSampleSize = sampleSize
+                inScaled = false
+            }
+            BitmapFactory.decodeResource(ctx.resources, resId, decodeOpts)?.asImageBitmap()
+        } catch (_: Throwable) {
+            null
         }
     }
 }
@@ -242,7 +277,6 @@ private fun ThresholdApp() {
     var timeSavedMinutes by remember { mutableIntStateOf(ScreenTimeVaultStore.getTimeSavedMinutes(ctx)) }
     var timesStopped by remember { mutableIntStateOf(ScreenTimeVaultStore.getTimesStopped(ctx)) }
 
-    // Randomize quote fresh on every app launch / resume
     var currentQuote by remember { mutableStateOf(MOTIVATIONAL_QUOTES.random()) }
 
     var apiKey by remember { mutableStateOf(GatekeeperEngine.getApiKey(ctx)) }
@@ -310,7 +344,6 @@ private fun ThresholdApp() {
                         .fillMaxSize()
                         .statusBarsPadding()
                 ) {
-                    // Subtle Accessibility banner only if the blocker service is disabled
                     AnimatedVisibility(
                         visible = !serviceEnabled,
                         enter = expandVertically() + fadeIn(),
@@ -462,20 +495,24 @@ private fun PersonalityOnboardingScreen(
 
         Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
             SceneryTheme.entries.forEach { theme ->
+                val sampledBitmap = rememberSampledSceneryBitmap(theme.drawableRes, maxDimension = 720)
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(148.dp)
                         .iosBounceClick { onSelectTheme(theme) }
                         .clip(RoundedCornerShape(24.dp))
+                        .background(Color(0xFF0E1115))
                         .border(1.dp, Color(0x2BFFFFFF), RoundedCornerShape(24.dp))
                 ) {
-                    Image(
-                        painter = painterResource(id = theme.drawableRes),
-                        contentDescription = theme.title,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize()
-                    )
+                    if (sampledBitmap != null) {
+                        Image(
+                            bitmap = sampledBitmap,
+                            contentDescription = theme.title,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
 
                     Box(
                         modifier = Modifier
@@ -556,6 +593,7 @@ private fun DottedSceneryHomeScreen(
     )
 
     val grayMatrix = remember { ColorMatrix().apply { setToSaturation(0f) } }
+    val sampledBitmap = rememberSampledSceneryBitmap(theme.drawableRes, maxDimension = 1280)
 
     Column(
         modifier = Modifier
@@ -563,7 +601,6 @@ private fun DottedSceneryHomeScreen(
             .padding(horizontal = 18.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.SpaceBetween
     ) {
-        // Top 3/5 (60%) portion: Dotted Scenery rising from the bottom
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -572,37 +609,36 @@ private fun DottedSceneryHomeScreen(
                 .background(Color(0xFF07090B))
                 .border(1.dp, Color(0x1AFFFFFF), RoundedCornerShape(28.dp))
         ) {
-            // Unlit base layer: faint dark gray circular dots above the progress line
-            Image(
-                painter = painterResource(id = theme.drawableRes),
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                colorFilter = ColorFilter.colorMatrix(grayMatrix),
-                alpha = 0.16f,
-                modifier = Modifier.fillMaxSize()
-            )
+            if (sampledBitmap != null) {
+                Image(
+                    bitmap = sampledBitmap,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    colorFilter = ColorFilter.colorMatrix(grayMatrix),
+                    alpha = 0.16f,
+                    modifier = Modifier.fillMaxSize()
+                )
 
-            // Lit foreground layer: full-color glowing circular dots clipped from the bottom up
-            Image(
-                painter = painterResource(id = theme.drawableRes),
-                contentDescription = theme.title,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .drawWithContent {
-                        val revealTop = size.height * (1f - animatedFraction)
-                        clipRect(
-                            left = 0f,
-                            top = revealTop,
-                            right = size.width,
-                            bottom = size.height
-                        ) {
-                            this@drawWithContent.drawContent()
+                Image(
+                    bitmap = sampledBitmap,
+                    contentDescription = theme.title,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .drawWithContent {
+                            val revealTop = size.height * (1f - animatedFraction)
+                            clipRect(
+                                left = 0f,
+                                top = revealTop,
+                                right = size.width,
+                                bottom = size.height
+                            ) {
+                                this@drawWithContent.drawContent()
+                            }
                         }
-                    }
-            )
+                )
+            }
 
-            // Subtle glowing waterline separating unlit gray dots from lit colored dots
             if (animatedFraction in 0.01f..0.99f) {
                 Canvas(modifier = Modifier.fillMaxSize()) {
                     val lineY = size.height * (1f - animatedFraction)
@@ -624,7 +660,6 @@ private fun DottedSceneryHomeScreen(
             }
         }
 
-        // Bottom 2/5 (40%) portion: Randomized quote + Times Stopped & Time Saved
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -633,7 +668,6 @@ private fun DottedSceneryHomeScreen(
             verticalArrangement = Arrangement.SpaceBetween,
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            // Randomized motivational quote
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -651,7 +685,6 @@ private fun DottedSceneryHomeScreen(
                 )
             }
 
-            // Stats Card: Times Stopped + Time Saved + 3h / 6h Goal Switcher
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -708,7 +741,6 @@ private fun DottedSceneryHomeScreen(
                         )
                     }
 
-                    // Compact 3h / 6h Daily Goal Toggle
                     Box(
                         modifier = Modifier
                             .iosBounceClick { onToggleGoalHours() }
@@ -916,7 +948,6 @@ private fun SettingsAndSceneryTab(
         verticalArrangement = Arrangement.spacedBy(14.dp),
         contentPadding = PaddingValues(top = 8.dp, bottom = 24.dp)
     ) {
-        // Scenery Environment Switcher
         item {
             Box(
                 modifier = Modifier
@@ -1000,7 +1031,6 @@ private fun SettingsAndSceneryTab(
             }
         }
 
-        // Gatekeeper AI Settings
         item {
             Box(
                 modifier = Modifier
@@ -1094,7 +1124,6 @@ private fun SettingsAndSceneryTab(
             }
         }
 
-        // Memory & Reset
         item {
             Box(
                 modifier = Modifier
