@@ -1,7 +1,9 @@
 package com.ferhatozcelik.jetpackcomposetemplate.ui.activitys
 
 import android.accessibilityservice.AccessibilityServiceInfo
+import android.app.PendingIntent
 import android.appwidget.AppWidgetManager
+import android.appwidget.AppWidgetProvider
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -14,7 +16,6 @@ import android.view.accessibility.AccessibilityManager
 import android.widget.RemoteViews
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.annotation.DrawableRes
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.Canvas
@@ -95,7 +96,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-class ThresholdWidgetProvider : android.appwidget.AppWidgetProvider() {
+class ThresholdWidgetProvider : AppWidgetProvider() {
     override fun onUpdate(
         context: Context,
         appWidgetManager: AppWidgetManager,
@@ -125,9 +126,10 @@ class ThresholdWidgetProvider : android.appwidget.AppWidgetProvider() {
             val stopped = ScreenTimeVaultStore.getTimesStopped(context)
             val goalHours = ScreenTimeVaultStore.getDailyGoalHours(context)
             val pct = ((savedMin / (goalHours * 60f)) * 100f).toInt().coerceIn(0, 100)
+            val resId = theme.resolveDrawableRes(context)
 
             val views = RemoteViews(context.packageName, R.layout.widget_threshold_sanctuary).apply {
-                setImageViewResource(R.id.widget_scenery_thumb, theme.drawableRes)
+                setImageViewResource(R.id.widget_scenery_thumb, resId)
                 setTextViewText(
                     R.id.widget_theme_label,
                     "${theme.title.uppercase(Locale.US)} • ${goalHours}H GOAL • $pct%"
@@ -138,11 +140,11 @@ class ThresholdWidgetProvider : android.appwidget.AppWidgetProvider() {
             }
 
             val launchIntent = Intent(context, MainActivity::class.java)
-            val pending = android.app.PendingIntent.getActivity(
+            val pending = PendingIntent.getActivity(
                 context,
                 0,
                 launchIntent,
-                android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
             views.setOnClickPendingIntent(R.id.widget_root, pending)
             appWidgetManager.updateAppWidget(appWidgetId, views)
@@ -152,7 +154,7 @@ class ThresholdWidgetProvider : android.appwidget.AppWidgetProvider() {
 
 @Composable
 private fun rememberSampledSceneryBitmap(
-    @DrawableRes resId: Int,
+    resId: Int,
     maxDimension: Int = 1024
 ): ImageBitmap? {
     val ctx = LocalContext.current
@@ -224,72 +226,25 @@ enum class SceneryTheme(
     val id: String,
     val title: String,
     val tagline: String,
-    val drawableRes: Int,
+    val drawableName: String,
     val accent: Color
 ) {
-    MOUNTAIN(
-        id = "mountain",
-        title = "Mountain",
-        tagline = "High-altitude clarity & steady discipline",
-        drawableRes = R.drawable.scenery_mountain,
-        accent = Color(0xFF60A5FA)
-    ),
-    BEACH(
-        id = "beach",
-        title = "Beach",
-        tagline = "Calm horizons & unhurried focus",
-        drawableRes = R.drawable.scenery_beach,
-        accent = Color(0xFF38BDF8)
-    ),
-    FOREST(
-        id = "forest",
-        title = "Forest",
-        tagline = "Deep stillness & grounded momentum",
-        drawableRes = R.drawable.scenery_forest,
-        accent = Color(0xFF4ADE80)
-    ),
-    AURORA(
-        id = "aurora",
-        title = "Aurora Fjord",
-        tagline = "Midnight reflections & emerald skies",
-        drawableRes = R.drawable.scenery_aurora,
-        accent = Color(0xFF34D399)
-    ),
-    DUNES(
-        id = "dunes",
-        title = "Desert Dunes",
-        tagline = "Amber ridges beneath starlit twilight",
-        drawableRes = R.drawable.scenery_dunes,
-        accent = Color(0xFFF59E0B)
-    ),
-    SAKURA(
-        id = "sakura",
-        title = "Cherry Temple",
-        tagline = "Lantern stillness & blossom drift",
-        drawableRes = R.drawable.scenery_sakura,
-        accent = Color(0xFFF472B6)
-    ),
-    CANYON(
-        id = "canyon",
-        title = "Bio Canyon",
-        tagline = "Glowing currents through red rock",
-        drawableRes = R.drawable.scenery_canyon,
-        accent = Color(0xFF22D3EE)
-    ),
-    BAMBOO(
-        id = "bamboo",
-        title = "Bamboo Grove",
-        tagline = "Tall jade stalks in morning mist",
-        drawableRes = R.drawable.scenery_bamboo,
-        accent = Color(0xFFA3E635)
-    ),
-    VOLCANIC(
-        id = "volcanic",
-        title = "Volcanic Coast",
-        tagline = "Basalt stacks & fierce restraint",
-        drawableRes = R.drawable.scenery_volcanic,
-        accent = Color(0xFFFB923C)
-    );
+    MOUNTAIN("mountain", "Mountain", "High-altitude clarity & steady discipline", "scenery_mountain", Color(0xFF60A5FA)),
+    BEACH("beach", "Beach", "Calm horizons & unhurried focus", "scenery_beach", Color(0xFF38BDF8)),
+    FOREST("forest", "Forest", "Deep stillness & grounded momentum", "scenery_forest", Color(0xFF4ADE80)),
+    AURORA("aurora", "Aurora Fjord", "Midnight reflections & emerald skies", "scenery_aurora", Color(0xFF34D399)),
+    DUNES("dunes", "Desert Dunes", "Amber ridges beneath starlit twilight", "scenery_dunes", Color(0xFFF59E0B)),
+    SAKURA("sakura", "Cherry Temple", "Lantern stillness & blossom drift", "scenery_sakura", Color(0xFFF472B6)),
+    CANYON("canyon", "Bio Canyon", "Glowing currents through red rock", "scenery_canyon", Color(0xFF22D3EE)),
+    BAMBOO("bamboo", "Bamboo Grove", "Tall jade stalks in morning mist", "scenery_bamboo", Color(0xFFA3E635)),
+    VOLCANIC("volcanic", "Volcanic Coast", "Basalt stacks & fierce restraint", "scenery_volcanic", Color(0xFFFB923C));
+
+    fun resolveDrawableRes(context: Context): Int {
+        val idRes = context.resources.getIdentifier(drawableName, "drawable", context.packageName)
+        if (idRes != 0) return idRes
+        val fallbackRes = context.resources.getIdentifier("scenery_mountain", "drawable", context.packageName)
+        return if (fallbackRes != 0) fallbackRes else R.drawable.scenery_mountain
+    }
 
     companion object {
         fun fromId(id: String?): SceneryTheme? = entries.find { it.id == id }
@@ -827,6 +782,7 @@ private fun ThresholdApp() {
 private fun PersonalityOnboardingScreen(
     onSelectTheme: (SceneryTheme) -> Unit
 ) {
+    val ctx = LocalContext.current
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -865,7 +821,8 @@ private fun PersonalityOnboardingScreen(
             contentPadding = PaddingValues(bottom = 12.dp)
         ) {
             items(SceneryTheme.entries, key = { it.id }) { theme ->
-                val sampledBitmap = rememberSampledSceneryBitmap(theme.drawableRes, maxDimension = 640)
+                val resId = remember(theme) { theme.resolveDrawableRes(ctx) }
+                val sampledBitmap = rememberSampledSceneryBitmap(resId, maxDimension = 640)
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -990,6 +947,7 @@ private fun DottedSceneryHomeScreen(
     onCycleQuote: () -> Unit,
     onToggleGoalHours: () -> Unit
 ) {
+    val ctx = LocalContext.current
     val haptics = LocalHapticFeedback.current
     val goalMinutes = (dailyGoalHours * 60f).coerceAtLeast(1f)
 
@@ -1041,7 +999,8 @@ private fun DottedSceneryHomeScreen(
     var showAllTimeStats by remember { mutableStateOf(false) }
 
     val grayMatrix = remember { ColorMatrix().apply { setToSaturation(0f) } }
-    val sampledBitmap = rememberSampledSceneryBitmap(theme.drawableRes, maxDimension = 1024)
+    val resId = remember(theme) { theme.resolveDrawableRes(ctx) }
+    val sampledBitmap = rememberSampledSceneryBitmap(resId, maxDimension = 1024)
 
     val exactAspectRatio = remember(sampledBitmap) {
         if (sampledBitmap != null && sampledBitmap.height > 0) {
@@ -1445,6 +1404,7 @@ private fun SettingsAndSceneryTab(
     onSave: () -> Unit,
     onResetStats: () -> Unit
 ) {
+    val ctx = LocalContext.current
     LazyColumn(
         modifier = Modifier.fillMaxSize().imePadding().padding(horizontal = 18.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -1508,7 +1468,6 @@ private fun SettingsAndSceneryTab(
             }
         }
 
-        // 7-Day Scenery Gallery
         item {
             Box(modifier = Modifier.fillMaxWidth().darkGlassCard(RoundedCornerShape(22.dp)).padding(18.dp)) {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -1519,7 +1478,8 @@ private fun SettingsAndSceneryTab(
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             items(gallery, key = { it.dateKey }) { snap ->
                                 val snapTheme = SceneryTheme.fromId(snap.themeId) ?: SceneryTheme.MOUNTAIN
-                                val thumb = rememberSampledSceneryBitmap(snapTheme.drawableRes, maxDimension = 320)
+                                val resId = remember(snapTheme) { snapTheme.resolveDrawableRes(ctx) }
+                                val thumb = rememberSampledSceneryBitmap(resId, maxDimension = 320)
                                 Column(
                                     modifier = Modifier.width(88.dp),
                                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -1635,5 +1595,7 @@ private fun SettingsAndSceneryTab(
 private fun isAccessibilityServiceEnabled(ctx: Context): Boolean {
     val am = ctx.getSystemService(Context.ACCESSIBILITY_SERVICE) as AccessibilityManager
     val enabledServices = am.getEnabledAccessibilityServiceList(AccessibilityServiceInfo.FEEDBACK_GENERIC)
-    return enabledServices.any { it.resolveInfo.serviceInfo.packageName == ctx.packageName }
+    return enabledServices.any {
+        it.resolveInfo.serviceInfo.packageName == ctx.packageName
+    }
 }
