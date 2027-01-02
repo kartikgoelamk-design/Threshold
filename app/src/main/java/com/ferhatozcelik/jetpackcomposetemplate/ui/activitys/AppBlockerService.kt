@@ -83,6 +83,8 @@ object GatekeeperEngine {
     private const val KEY_PROFILE = "user_profile_memory"
     private const val KEY_HISTORY = "checkin_memory_log"
 
+    private val MODEL_CHAIN = listOf("gemini-helium", "gemini-3.5-flash-lite")
+
     private val temporaryUnlocks = mutableMapOf<String, Long>()
     private val lastGrantedMinutes = mutableMapOf<String, Int>()
     private val lastGrantedReasons = mutableMapOf<String, String>()
@@ -204,6 +206,77 @@ object GatekeeperEngine {
         return minutes
     }
 
+    private fun callGeminiRest(
+        apiKey: String,
+        modelId: String,
+        systemPrompt: String?,
+        userText: String
+    ): Result<String> {
+        return try {
+            val endpoint = URL("https://generativelanguage.googleapis.com/v1beta/models/$modelId:generateContent?key=$apiKey")
+            val conn = (endpoint.openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+                doOutput = true
+                connectTimeout = 15_000
+                readTimeout = 25_000
+            }
+
+            val payload = JSONObject().apply {
+                if (!systemPrompt.isNullOrBlank()) {
+                    put("systemInstruction", JSONObject().apply {
+                        put("parts", JSONArray().put(JSONObject().put("text", systemPrompt)))
+                    })
+                }
+                put("contents", JSONArray().put(JSONObject().apply {
+                    put("role", "user")
+                    put("parts", JSONArray().put(JSONObject().put("text", userText)))
+                }))
+                put("generationConfig", JSONObject().apply {
+                    put("maxOutputTokens", 1024)
+                    put("thinkingConfig", JSONObject().apply {
+                        put("thinkingLevel", "minimal")
+                    })
+                })
+            }
+
+            conn.outputStream.use { os ->
+                os.write(payload.toString().toByteArray(Charsets.UTF_8))
+            }
+
+            val code = conn.responseCode
+            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+            val body = stream?.bufferedReader()?.use { it.readText() } ?: ""
+
+            if (code !in 200..299) {
+                val errMsg = try {
+                    JSONObject(body).getJSONObject("error").getString("message")
+                } catch (_: Exception) {
+                    "HTTP $code: $body"
+                }
+                return Result.failure(IllegalStateException(errMsg))
+            }
+
+            val partsArray = JSONObject(body)
+                .getJSONArray("candidates")
+                .getJSONObject(0)
+                .getJSONObject("content")
+                .getJSONArray("parts")
+
+            val fullTextBuilder = StringBuilder()
+            for (i in 0 until partsArray.length()) {
+                val partObj = partsArray.getJSONObject(i)
+                if (partObj.optBoolean("thought", false)) continue
+                if (partObj.has("text")) {
+                    fullTextBuilder.append(partObj.getString("text"))
+                }
+            }
+            Result.success(fullTextBuilder.toString().trim())
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
     suspend fun evaluateIntent(
         ctx: Context,
         pkg: String,
@@ -254,101 +327,53 @@ object GatekeeperEngine {
                [DECISION: ALLOW_15]
         """.trimIndent()
 
-        try {
-            val endpoint = URL("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=$apiKey")
-            val conn = (endpoint.openConnection() as HttpURLConnection).apply {
-                requestMethod = "POST"
-                setRequestProperty("Content-Type", "application/json; charset=UTF-8")
-                doOutput = true
-                connectTimeout = 15_000
-                readTimeout = 25_000
+        var raw: String? = null
+        var lastError: String? = null
+        for (modelId in MODEL_CHAIN) {
+            val res = callGeminiRest(apiKey, modelId, systemPrompt, conversationHistory)
+            if (res.isSuccess) {
+                raw = res.getOrNull()
+                break
+            } else {
+                lastError = res.exceptionOrNull()?.localizedMessage
             }
+        }
 
-            val payload = JSONObject().apply {
-                put("systemInstruction", JSONObject().apply {
-                    put("parts", JSONArray().put(JSONObject().put("text", systemPrompt)))
-                })
-                put("contents", JSONArray().put(JSONObject().apply {
-                    put("role", "user")
-                    put("parts", JSONArray().put(JSONObject().put("text", conversationHistory)))
-                }))
-                put("generationConfig", JSONObject().apply {
-                    put("temperature", 0.85)
-                    put("maxOutputTokens", 1024)
-                    put("thinkingConfig", JSONObject().apply {
-                        put("thinkingBudget", 0)
-                    })
-                })
-            }
-
-            conn.outputStream.use { os ->
-                os.write(payload.toString().toByteArray(Charsets.UTF_8))
-            }
-
-            val code = conn.responseCode
-            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-            val body = stream?.bufferedReader()?.use { it.readText() } ?: ""
-
-            if (code !in 200..299) {
-                val errMsg = try {
-                    JSONObject(body).getJSONObject("error").getString("message")
-                } catch (_: Exception) {
-                    "HTTP $code: $body"
-                }
-                return@withContext GatekeeperReply("API error: $errMsg", unlocked = false)
-            }
-
-            val candidate = JSONObject(body)
-                .getJSONArray("candidates")
-                .getJSONObject(0)
-
-            val partsArray = candidate
-                .getJSONObject("content")
-                .getJSONArray("parts")
-
-            val fullTextBuilder = StringBuilder()
-            for (i in 0 until partsArray.length()) {
-                val partObj = partsArray.getJSONObject(i)
-                if (partObj.has("text")) {
-                    fullTextBuilder.append(partObj.getString("text"))
-                }
-            }
-            val raw = fullTextBuilder.toString().trim()
-
-            val minutes = when {
-                raw.contains("[DECISION: ALLOW_15]") -> 15
-                raw.contains("[DECISION: ALLOW_10]") -> 10
-                raw.contains("[DECISION: ALLOW_5]") -> 5
-                raw.contains("[DECISION: ALLOW_1]") -> 1
-                else -> 0
-            }
-
-            val cleanReply = raw
-                .replace(Regex("\\[DECISION:.*?\\]"), "")
-                .trim()
-
-            val finalMsg = cleanReply.ifBlank {
-                if (minutes > 0) "I can do $minutes." else "Stay locked in."
-            }
-            val unlocked = minutes > 0
-            logCheckinMemory(ctx, appName, latestUserExcuse, finalMsg, unlocked, minutes)
-
-            if (!unlocked) {
-                val requested = extractRequestedMinutes(latestUserExcuse)
-                creditSavedTimeOnce(ctx, pkg, requested)
-            }
-
-            GatekeeperReply(
-                message = finalMsg,
-                unlocked = unlocked,
-                grantMinutes = if (unlocked) minutes else 5
-            )
-        } catch (e: Exception) {
-            GatekeeperReply(
-                message = "Network/API error: ${e.localizedMessage ?: "Check your internet connection."}",
+        if (raw == null) {
+            return@withContext GatekeeperReply(
+                message = "API error: ${lastError ?: "Check your internet connection or API key."}",
                 unlocked = false
             )
         }
+
+        val minutes = when {
+            raw.contains("[DECISION: ALLOW_15]") -> 15
+            raw.contains("[DECISION: ALLOW_10]") -> 10
+            raw.contains("[DECISION: ALLOW_5]") -> 5
+            raw.contains("[DECISION: ALLOW_1]") -> 1
+            else -> 0
+        }
+
+        val cleanReply = raw
+            .replace(Regex("\\[DECISION:.*?\\]"), "")
+            .trim()
+
+        val finalMsg = cleanReply.ifBlank {
+            if (minutes > 0) "I can do $minutes." else "Stay locked in."
+        }
+        val unlocked = minutes > 0
+        logCheckinMemory(ctx, appName, latestUserExcuse, finalMsg, unlocked, minutes)
+
+        if (!unlocked) {
+            val requested = extractRequestedMinutes(latestUserExcuse)
+            creditSavedTimeOnce(ctx, pkg, requested)
+        }
+
+        GatekeeperReply(
+            message = finalMsg,
+            unlocked = unlocked,
+            grantMinutes = if (unlocked) minutes else 5
+        )
     }
 
     suspend fun generateExpiredMessage(
@@ -377,51 +402,12 @@ object GatekeeperEngine {
             Write ONE punchy, complete closing check-in line (1-2 short sentences) acknowledging that his $grantedMinutes $unit for that specific excuse is up, asking if he wrapped it up or nudging him back to work. Vary your phrasing—do not use clichés or repeat the same phrase every time. Output ONLY the message text, no tags.
         """.trimIndent()
 
-        try {
-            val endpoint = URL("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=$apiKey")
-            val conn = (endpoint.openConnection() as HttpURLConnection).apply {
-                requestMethod = "POST"
-                setRequestProperty("Content-Type", "application/json; charset=UTF-8")
-                doOutput = true
-                connectTimeout = 8_000
-                readTimeout = 12_000
-            }
-
-            val payload = JSONObject().apply {
-                put("contents", JSONArray().put(JSONObject().apply {
-                    put("role", "user")
-                    put("parts", JSONArray().put(JSONObject().put("text", prompt)))
-                }))
-                put("generationConfig", JSONObject().apply {
-                    put("temperature", 0.85)
-                    put("maxOutputTokens", 1024)
-                    put("thinkingConfig", JSONObject().apply {
-                        put("thinkingBudget", 0)
-                    })
-                })
-            }
-
-            conn.outputStream.use { os ->
-                os.write(payload.toString().toByteArray(Charsets.UTF_8))
-            }
-
-            if (conn.responseCode !in 200..299) return@withContext fallback
-            val body = conn.inputStream?.bufferedReader()?.use { it.readText() } ?: return@withContext fallback
-            val partsArray = JSONObject(body)
-                .getJSONArray("candidates")
-                .getJSONObject(0)
-                .getJSONObject("content")
-                .getJSONArray("parts")
-
-            val sb = StringBuilder()
-            for (i in 0 until partsArray.length()) {
-                val p = partsArray.getJSONObject(i)
-                if (p.has("text")) sb.append(p.getString("text"))
-            }
-            sb.toString().trim().ifBlank { fallback }
-        } catch (_: Exception) {
-            fallback
+        for (modelId in MODEL_CHAIN) {
+            val res = callGeminiRest(apiKey, modelId, null, prompt)
+            val text = res.getOrNull()?.trim()
+            if (!text.isNullOrBlank()) return@withContext text
         }
+        fallback
     }
 }
 
@@ -577,7 +563,6 @@ class AppBlockerService : AccessibilityService() {
         lastPromptedPkg = pkg
         lastPromptTime = now
 
-        // Count every interception in Times Stopped
         ScreenTimeVaultStore.incrementTimesStopped(this)
 
         val appName = try {
