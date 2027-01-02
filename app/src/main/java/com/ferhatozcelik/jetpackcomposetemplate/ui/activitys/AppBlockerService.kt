@@ -25,6 +25,10 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -40,16 +44,18 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.graphics.drawable.toBitmap
 import androidx.core.view.WindowCompat
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -60,6 +66,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import kotlin.math.cos
+import kotlin.math.roundToInt
 import kotlin.math.sin
 
 data class GatekeeperReply(
@@ -308,7 +315,7 @@ object GatekeeperEngine {
                 .trim()
 
             val finalMsg = cleanReply.ifBlank {
-                if (minutes > 0) "Pass granted for $minutes min." else "Stay locked in."
+                if (minutes > 0) "I can do $minutes." else "Stay locked in."
             }
             val unlocked = minutes > 0
             logCheckinMemory(ctx, appName, latestUserExcuse, finalMsg, unlocked, minutes)
@@ -639,31 +646,10 @@ class GatekeeperActivity : ComponentActivity() {
     }
 }
 
-private fun Modifier.iosLiquidGlass(
-    shape: Shape,
-    tint: Color = Color(0x66131A2E),
-    borderColors: List<Color> = listOf(
-        Color(0x66FFFFFF),
-        Color(0x26A78BFA),
-        Color(0x3360A5FA)
-    )
-): Modifier = this
-    .clip(shape)
-    .background(tint)
-    .background(
-        Brush.verticalGradient(
-            colors = listOf(
-                Color(0x33FFFFFF),
-                Color(0x08FFFFFF),
-                Color(0x1493C5FD)
-            )
-        )
-    )
-    .border(
-        width = 1.dp,
-        brush = Brush.linearGradient(colors = borderColors),
-        shape = shape
-    )
+private data class GrantedPassState(
+    val minutes: Int,
+    val reason: String
+)
 
 @Composable
 private fun GatekeeperScreen(
@@ -680,8 +666,7 @@ private fun GatekeeperScreen(
 
     var input by remember(sessionNonce) { mutableStateOf("") }
     var loading by remember(sessionNonce) { mutableStateOf(false) }
-    var grantedMinutes by remember(sessionNonce) { mutableStateOf<Int?>(null) }
-    var liveCountdownSec by remember(sessionNonce) { mutableStateOf(0) }
+    var grantedPass by remember(sessionNonce) { mutableStateOf<GrantedPassState?>(null) }
 
     val initialPrompt = remember(sessionNonce, appName, isExpiredPass) {
         if (isExpiredPass) {
@@ -726,221 +711,180 @@ private fun GatekeeperScreen(
         }
     }
 
-    LaunchedEffect(messages.size, loading, grantedMinutes) {
+    LaunchedEffect(messages.size, loading, grantedPass) {
         if (messages.isNotEmpty()) {
             listState.animateScrollToItem(messages.lastIndex)
         }
-    }
-
-    LaunchedEffect(grantedMinutes) {
-        val mins = grantedMinutes ?: return@LaunchedEffect
-        liveCountdownSec = mins * 60
-        for (tick in 1..3) {
-            delay(1000L)
-            liveCountdownSec = (liveCountdownSec - 1).coerceAtLeast(0)
-        }
-        onLaunchApp(targetPkg)
     }
 
     BackHandler { onDismissHome() }
 
     Surface(
         modifier = Modifier.fillMaxSize(),
-        color = Color(0xFF05070E)
+        color = Color(0xFF07090B)
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
-            GeminiAuroraBackground(isExpiredPass = isExpiredPass, isGranted = grantedMinutes != null)
+            // Subtle, dark, continuously moving top aurora (deep blue, emerald green, violet)
+            DarkMovingTopAurora(
+                isExpiredPass = isExpiredPass,
+                isGranted = grantedPass != null
+            )
 
             Column(
                 modifier = Modifier
                     .fillMaxSize()
                     .statusBarsPadding()
-                    .padding(horizontal = 20.dp)
+                    .padding(horizontal = 18.dp)
             ) {
-                Spacer(Modifier.height(14.dp))
+                Spacer(Modifier.height(10.dp))
 
-                Row(
+                // Minimalistic Dark Top Bar matching reference design
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .iosLiquidGlass(
-                            shape = RoundedCornerShape(24.dp),
-                            tint = Color(0x6612182B),
-                            borderColors = listOf(
-                                Color(0x80FFFFFF),
-                                Color(0x66A78BFA),
-                                Color(0x6638BDF8)
-                            )
-                        )
-                        .padding(14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        .height(42.dp)
                 ) {
-                    if (appIconBitmap != null) {
-                        Image(
-                            bitmap = appIconBitmap,
-                            contentDescription = appName,
-                            modifier = Modifier
-                                .size(44.dp)
-                                .clip(RoundedCornerShape(12.dp))
-                        )
-                    } else {
-                        Box(
-                            modifier = Modifier
-                                .size(44.dp)
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(Color(0xFF1E293B)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = appName.take(1).uppercase(),
-                                color = Color.White,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 18.sp
-                            )
-                        }
-                    }
-
-                    Column(modifier = Modifier.weight(1f)) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(7.dp)
-                                    .clip(CircleShape)
-                                    .background(
-                                        if (isExpiredPass) Color(0xFFFB7185) else Color(0xFF60A5FA)
-                                    )
-                            )
-                            Text(
-                                text = if (isExpiredPass) "TIME'S UP • PASS EXPIRED" else "THRESHOLD AI GATEKEEPER",
-                                color = if (isExpiredPass) Color(0xFFFDA4AF) else Color(0xFF93C5FD),
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Bold,
-                                letterSpacing = 1.1.sp
-                            )
-                        }
-                        Spacer(Modifier.height(2.dp))
+                    // Top-left circular '✕' dismiss button
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.CenterStart)
+                            .size(34.dp)
+                            .clip(CircleShape)
+                            .background(Color(0xFF1A1E22))
+                            .border(1.dp, Color(0x1FFFFFFF), CircleShape)
+                            .clickable { onDismissHome() },
+                        contentAlignment = Alignment.Center
+                    ) {
                         Text(
-                            text = appName,
-                            color = Color.White,
-                            fontSize = 20.sp,
+                            text = "✕",
+                            color = Color(0xFFA1A8B0),
+                            fontSize = 13.sp,
                             fontWeight = FontWeight.Bold
                         )
                     }
 
+                    // Center pill: "Gatekeeper • Check In"
                     Box(
                         modifier = Modifier
-                            .iosLiquidGlass(
-                                shape = RoundedCornerShape(999.dp),
-                                tint = if (isExpiredPass) Color(0x4DF43F5E) else Color(0x4D3B82F6),
-                                borderColors = listOf(Color(0x80FFFFFF), Color(0x4D93C5FD))
-                            )
-                            .padding(horizontal = 12.dp, vertical = 6.dp)
+                            .align(Alignment.Center)
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(Color(0xCC181D20))
+                            .border(1.dp, Color(0x1FFFFFFF), RoundedCornerShape(999.dp))
+                            .padding(horizontal = 18.dp, vertical = 7.dp)
                     ) {
                         Text(
-                            text = if (isExpiredPass) "Locked" else GatekeeperEngine.getStrictness(ctx),
-                            color = Color.White,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.SemiBold
+                            text = if (isExpiredPass) "Gatekeeper • Time's Up" else "Gatekeeper • Check In",
+                            color = Color(0xFFD0D6DC),
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium
                         )
                     }
                 }
 
+                Spacer(Modifier.height(4.dp))
+
+                Text(
+                    text = "$appName • ${if (isExpiredPass) "Locked" else GatekeeperEngine.getStrictness(ctx)}",
+                    color = Color(0xFF7D858E),
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                    modifier = Modifier.align(Alignment.CenterHorizontally)
+                )
+
                 Spacer(Modifier.height(14.dp))
 
+                // Chat stream + Interactive Pull Ticket Pass (never auto-opens until you pull/tap it!)
                 LazyColumn(
                     state = listState,
                     modifier = Modifier.weight(1f),
-                    contentPadding = PaddingValues(vertical = 4.dp),
+                    contentPadding = PaddingValues(vertical = 6.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     itemsIndexed(messages) { _, (isUser, text) ->
-                        AnimatedChatBubble(isUser = isUser, text = text)
+                        MinimalDarkChatBubble(isUser = isUser, text = text)
                     }
 
                     if (loading) {
                         item {
-                            TypingDotsBubble()
+                            MinimalTypingDotsBubble()
                         }
                     }
 
-                    grantedMinutes?.let { mins ->
+                    grantedPass?.let { pass ->
                         item {
-                            PassGrantedCard(
+                            InteractivePullTicketPass(
                                 appName = appName,
-                                totalMinutes = mins,
-                                remainingSeconds = liveCountdownSec
+                                appIcon = appIconBitmap,
+                                minutes = pass.minutes,
+                                onUnlocked = {
+                                    GatekeeperEngine.grantUnlock(
+                                        targetPkg,
+                                        appName,
+                                        pass.minutes,
+                                        pass.reason
+                                    )
+                                    onLaunchApp(targetPkg)
+                                }
                             )
                         }
                     }
                 }
 
-                Column(
+                // Bottom Minimalist Pill Input Bar ("Reply to Gatekeeper" + circular ↑ button)
+                Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .navigationBarsPadding()
                         .imePadding()
-                        .padding(top = 8.dp, bottom = 10.dp)
+                        .padding(top = 8.dp, bottom = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(Color(0xFF131619))
+                            .border(1.dp, Color(0x22FFFFFF), RoundedCornerShape(999.dp))
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .iosLiquidGlass(
-                                    shape = RoundedCornerShape(20.dp),
-                                    tint = Color(0x66101628),
-                                    borderColors = listOf(
-                                        Color(0x73FFFFFF),
-                                        Color(0x4DA78BFA),
-                                        Color(0x4D60A5FA)
-                                    )
+                        OutlinedTextField(
+                            value = input,
+                            onValueChange = { input = it },
+                            placeholder = {
+                                Text(
+                                    text = "Reply to Gatekeeper",
+                                    color = Color(0xFF6B727B),
+                                    fontSize = 14.sp
                                 )
-                        ) {
-                            OutlinedTextField(
-                                value = input,
-                                onValueChange = { input = it },
-                                placeholder = {
-                                    Text(
-                                        if (isExpiredPass) "Done, or need another minute?" else "State your specific reason...",
-                                        color = Color(0xFFCBD5E1)
-                                    )
-                                },
-                                modifier = Modifier.fillMaxWidth(),
-                                enabled = !loading && grantedMinutes == null,
-                                shape = RoundedCornerShape(20.dp),
-                                colors = OutlinedTextFieldDefaults.colors(
-                                    focusedTextColor = Color.White,
-                                    unfocusedTextColor = Color.White,
-                                    focusedBorderColor = Color.Transparent,
-                                    unfocusedBorderColor = Color.Transparent,
-                                    disabledBorderColor = Color.Transparent,
-                                    focusedContainerColor = Color.Transparent,
-                                    unfocusedContainerColor = Color.Transparent,
-                                    disabledContainerColor = Color.Transparent
-                                )
+                            },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                            enabled = !loading,
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedTextColor = Color(0xFFE5E9ED),
+                                unfocusedTextColor = Color(0xFFE5E9ED),
+                                focusedBorderColor = Color.Transparent,
+                                unfocusedBorderColor = Color.Transparent,
+                                disabledBorderColor = Color.Transparent,
+                                focusedContainerColor = Color.Transparent,
+                                unfocusedContainerColor = Color.Transparent,
+                                disabledContainerColor = Color.Transparent
                             )
-                        }
+                        )
+                    }
 
-                        Spacer(Modifier.width(10.dp))
-
-                        Button(
-                            enabled = !loading && grantedMinutes == null && input.isNotBlank(),
-                            shape = RoundedCornerShape(20.dp),
-                            contentPadding = PaddingValues(horizontal = 22.dp, vertical = 17.dp),
-                            border = BorderStroke(
+                    val canSend = !loading && input.isNotBlank()
+                    Box(
+                        modifier = Modifier
+                            .size(46.dp)
+                            .clip(CircleShape)
+                            .background(if (canSend) Color(0xFF284836) else Color(0xFF1A1E22))
+                            .border(
                                 1.dp,
-                                Brush.verticalGradient(listOf(Color(0x99FFFFFF), Color(0x33A78BFA)))
-                            ),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = Color(0xCC4F46E5),
-                                disabledContainerColor = Color(0x55312E81)
-                            ),
-                            onClick = {
+                                if (canSend) Color(0xFF4ADE80) else Color(0x1FFFFFFF),
+                                CircleShape
+                            )
+                            .clickable(enabled = canSend) {
                                 val userMsg = input.trim()
                                 input = ""
                                 val updated = messages + (true to userMsg)
@@ -961,31 +905,20 @@ private fun GatekeeperScreen(
                                     loading = false
                                     messages = messages + (false to reply.message)
                                     if (reply.unlocked) {
-                                        GatekeeperEngine.grantUnlock(
-                                            targetPkg,
-                                            appName,
-                                            reply.grantMinutes,
-                                            userMsg
+                                        grantedPass = GrantedPassState(
+                                            minutes = reply.grantMinutes,
+                                            reason = userMsg
                                         )
-                                        grantedMinutes = reply.grantMinutes
                                     }
                                 }
-                            }
-                        ) {
-                            Text("Ask", fontWeight = FontWeight.Bold, color = Color.White)
-                        }
-                    }
-
-                    TextButton(
-                        onClick = { onDismissHome() },
-                        modifier = Modifier
-                            .align(Alignment.CenterHorizontally)
-                            .padding(top = 4.dp)
+                            },
+                        contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            text = "Never mind, go back to studying",
-                            color = Color(0xFFE2E8F0),
-                            fontWeight = FontWeight.Medium
+                            text = "↑",
+                            color = if (canSend) Color.White else Color(0xFF6B727B),
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.Bold
                         )
                     }
                 }
@@ -994,167 +927,354 @@ private fun GatekeeperScreen(
     }
 }
 
+/**
+ * Interactive Perforated Cream Ticket Pass matching the exact ticket layout:
+ * Left stub ("PASS", large serif "10 min", app icon + name) + perforated tear line +
+ * right pull stub ("PULL ->") that slides/tears open when pulled or tapped.
+ */
 @Composable
-private fun GeminiAuroraBackground(isExpiredPass: Boolean, isGranted: Boolean) {
-    val infinite = rememberInfiniteTransition(label = "geminiAurora")
-    val angle by infinite.animateFloat(
+private fun InteractivePullTicketPass(
+    appName: String,
+    appIcon: androidx.compose.ui.graphics.ImageBitmap?,
+    minutes: Int,
+    onUnlocked: () -> Unit
+) {
+    val density = LocalDensity.current
+    val maxPullPx = with(density) { 88.dp.toPx() }
+    var dragOffsetPx by remember { mutableFloatStateOf(0f) }
+    var unlockedTriggered by remember { mutableStateOf(false) }
+
+    val animatedOffsetPx by animateFloatAsState(
+        targetValue = dragOffsetPx,
+        animationSpec = spring(dampingRatio = 0.72f, stiffness = 420f),
+        label = "ticketPullOffset"
+    )
+
+    val creamPaper = Color(0xFFF3EFE2)
+    val warmInk = Color(0xFF1A1916)
+    val mutedInk = Color(0xFF7A7365)
+    val cutoutBg = Color(0xFF07090B)
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(136.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            // Left Main Ticket Body
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
+                    .clip(RoundedCornerShape(topStart = 20.dp, bottomStart = 20.dp, topEnd = 10.dp, bottomEnd = 10.dp))
+                    .background(creamPaper)
+            ) {
+                // Left edge circular ticket punch notch
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.CenterStart)
+                        .offset(x = (-8).dp)
+                        .size(16.dp)
+                        .clip(CircleShape)
+                        .background(cutoutBg)
+                )
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(start = 22.dp, end = 16.dp, top = 16.dp, bottom = 16.dp),
+                    verticalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "PASS",
+                            color = mutedInk,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 1.6.sp
+                        )
+
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            if (appIcon != null) {
+                                Image(
+                                    bitmap = appIcon,
+                                    contentDescription = appName,
+                                    modifier = Modifier
+                                        .size(18.dp)
+                                        .clip(RoundedCornerShape(5.dp))
+                                )
+                            }
+                            Text(
+                                text = appName,
+                                color = mutedInk,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
+                    }
+
+                    Text(
+                        text = "$minutes min",
+                        color = warmInk,
+                        fontSize = 42.sp,
+                        fontFamily = FontFamily.Serif,
+                        fontWeight = FontWeight.Normal,
+                        letterSpacing = (-1).sp
+                    )
+                }
+            }
+
+            // Vertical Perforated Tear Line
+            Canvas(
+                modifier = Modifier
+                    .width(2.dp)
+                    .fillMaxHeight()
+                    .padding(vertical = 10.dp)
+            ) {
+                drawLine(
+                    color = Color(0xFF9C9484),
+                    start = Offset(size.width / 2f, 0f),
+                    end = Offset(size.width / 2f, size.height),
+                    strokeWidth = 3f,
+                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 10f), 0f)
+                )
+            }
+
+            // Right Draggable / Tappable "PULL ->" Stub
+            Box(
+                modifier = Modifier
+                    .offset { IntOffset(animatedOffsetPx.roundToInt(), 0) }
+                    .width(96.dp)
+                    .fillMaxHeight()
+                    .clip(RoundedCornerShape(topStart = 10.dp, bottomStart = 10.dp, topEnd = 20.dp, bottomEnd = 20.dp))
+                    .background(creamPaper)
+                    .draggable(
+                        orientation = Orientation.Horizontal,
+                        state = rememberDraggableState { delta ->
+                            if (!unlockedTriggered) {
+                                dragOffsetPx = (dragOffsetPx + delta).coerceIn(0f, maxPullPx)
+                                if (dragOffsetPx >= maxPullPx * 0.72f) {
+                                    unlockedTriggered = true
+                                    onUnlocked()
+                                }
+                            }
+                        },
+                        onDragStopped = {
+                            if (!unlockedTriggered) {
+                                dragOffsetPx = 0f
+                            }
+                        }
+                    )
+                    .clickable {
+                        if (!unlockedTriggered) {
+                            unlockedTriggered = true
+                            dragOffsetPx = maxPullPx
+                            onUnlocked()
+                        }
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = "PULL",
+                        color = mutedInk,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 1.4.sp
+                    )
+                    Text(
+                        text = "→",
+                        color = warmInk,
+                        fontSize = 22.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
+            }
+        }
+
+        // Subtle dark instruction bar underneath ticket
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 10.dp)
+                .clip(RoundedCornerShape(bottomStart = 14.dp, bottomEnd = 14.dp))
+                .background(Color(0xFF131619))
+                .border(
+                    1.dp,
+                    Color(0x1AFFFFFF),
+                    RoundedCornerShape(bottomStart = 14.dp, bottomEnd = 14.dp)
+                )
+                .padding(vertical = 9.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = "Slide or pull tab to unlock $appName",
+                color = Color(0xFF8C949E),
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium
+            )
+        }
+    }
+}
+
+/**
+ * Dark, moody, continuously moving top-half aurora blending deep emerald green,
+ * midnight blue, and subtle violet—leaving the lower screen pitch dark.
+ */
+@Composable
+private fun DarkMovingTopAurora(isExpiredPass: Boolean, isGranted: Boolean) {
+    val infinite = rememberInfiniteTransition(label = "darkTopAurora")
+    val phase by infinite.animateFloat(
         initialValue = 0f,
         targetValue = 6.28318f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 8000, easing = LinearEasing),
+            animation = tween(durationMillis = 12000, easing = LinearEasing),
             repeatMode = RepeatMode.Restart
         ),
-        label = "auroraAngle"
+        label = "auroraPhase"
     )
-    val pulse by infinite.animateFloat(
-        initialValue = 0.90f,
-        targetValue = 1.22f,
+    val breathe by infinite.animateFloat(
+        initialValue = 0.88f,
+        targetValue = 1.16f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 2800, easing = FastOutSlowInEasing),
+            animation = tween(durationMillis = 4200, easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Reverse
         ),
-        label = "auroraPulse"
+        label = "auroraBreathe"
     )
 
-    val royalBlue = when {
-        isGranted -> Color(0x9910B981)
-        isExpiredPass -> Color(0x99F43F5E)
-        else -> Color(0xB32563EB)
+    val emeraldGlow = when {
+        isExpiredPass -> Color(0x3D991B1B)
+        isGranted -> Color(0x47065F46)
+        else -> Color(0x42065F46) // Deep dark forest emerald
     }
-    val electricPurple = when {
-        isGranted -> Color(0x8806B6D4)
-        isExpiredPass -> Color(0x88FB7185)
-        else -> Color(0xB38B5CF6)
+    val midnightBlueGlow = when {
+        isExpiredPass -> Color(0x387F1D1D)
+        isGranted -> Color(0x3D1E3A8A)
+        else -> Color(0x471E3A8A) // Dark midnight sapphire blue
     }
-    val neonCyan = when {
-        isGranted -> Color(0x7734D399)
-        isExpiredPass -> Color(0x77F97316)
-        else -> Color(0x8806B6D4)
-    }
-    val auroraMagenta = when {
-        isGranted -> Color(0x662DD4BF)
-        isExpiredPass -> Color(0x77E11D48)
-        else -> Color(0x80C026D3)
+    val darkPurpleGlow = when {
+        isExpiredPass -> Color(0x2E881337)
+        isGranted -> Color(0x333B0764)
+        else -> Color(0x3D4C1D95) // Deep nocturnal violet-purple
     }
 
     Canvas(modifier = Modifier.fillMaxSize()) {
         val w = size.width
         val h = size.height
 
+        drawRect(color = Color(0xFF07090B))
+
+        // Sweeping Dark Blue Lobe (Top-Left to Center)
+        val blueCenter = Offset(
+            x = w * (0.26f + 0.22f * cos(phase)),
+            y = h * (0.08f + 0.05f * sin(phase))
+        )
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(midnightBlueGlow, midnightBlueGlow.copy(alpha = 0.14f), Color.Transparent),
+                center = blueCenter,
+                radius = w * 0.78f * breathe
+            ),
+            radius = w * 0.78f * breathe,
+            center = blueCenter
+        )
+
+        // Sweeping Dark Emerald-Green Lobe (Top-Right to Center)
+        val greenCenter = Offset(
+            x = w * (0.74f - 0.22f * cos(phase)),
+            y = h * (0.11f + 0.06f * sin(phase * 1.2f))
+        )
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(emeraldGlow, emeraldGlow.copy(alpha = 0.14f), Color.Transparent),
+                center = greenCenter,
+                radius = w * 0.80f * breathe
+            ),
+            radius = w * 0.80f * breathe,
+            center = greenCenter
+        )
+
+        // Sweeping Dark Violet-Purple Lobe (Upper-Mid Ribbon)
+        val purpleCenter = Offset(
+            x = w * (0.50f + 0.26f * sin(phase)),
+            y = h * (0.18f - 0.05f * cos(phase))
+        )
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(darkPurpleGlow, Color.Transparent),
+                center = purpleCenter,
+                radius = w * 0.74f
+            ),
+            radius = w * 0.74f,
+            center = purpleCenter
+        )
+
+        // Smooth fade to pure dark obsidian below 45% height
         drawRect(
             brush = Brush.verticalGradient(
                 colors = listOf(
-                    Color(0xFF070B1A),
-                    Color(0xFF0C0F26),
-                    Color(0xFF070916)
-                )
+                    Color.Transparent,
+                    Color(0xCC07090B),
+                    Color(0xFF07090B)
+                ),
+                startY = h * 0.18f,
+                endY = h * 0.52f
             )
-        )
-
-        val c1 = Offset(
-            x = w * (0.24f + 0.18f * cos(angle)),
-            y = h * (0.20f + 0.10f * sin(angle))
-        )
-        drawCircle(
-            brush = Brush.radialGradient(
-                colors = listOf(royalBlue, royalBlue.copy(alpha = 0.25f), Color.Transparent),
-                center = c1,
-                radius = w * 0.85f * pulse
-            ),
-            radius = w * 0.85f * pulse,
-            center = c1
-        )
-
-        val c2 = Offset(
-            x = w * (0.78f - 0.18f * cos(angle)),
-            y = h * (0.44f + 0.12f * sin(angle))
-        )
-        drawCircle(
-            brush = Brush.radialGradient(
-                colors = listOf(electricPurple, electricPurple.copy(alpha = 0.25f), Color.Transparent),
-                center = c2,
-                radius = w * 0.90f * pulse
-            ),
-            radius = w * 0.90f * pulse,
-            center = c2
-        )
-
-        val c3 = Offset(
-            x = w * (0.20f + 0.16f * sin(angle)),
-            y = h * (0.56f - 0.08f * cos(angle))
-        )
-        drawCircle(
-            brush = Brush.radialGradient(
-                colors = listOf(neonCyan, Color.Transparent),
-                center = c3,
-                radius = w * 0.72f
-            ),
-            radius = w * 0.72f,
-            center = c3
-        )
-
-        val c4 = Offset(
-            x = w * (0.55f + 0.20f * sin(angle)),
-            y = h * (0.82f - 0.07f * cos(angle))
-        )
-        drawCircle(
-            brush = Brush.radialGradient(
-                colors = listOf(auroraMagenta, Color.Transparent),
-                center = c4,
-                radius = w * 0.82f * pulse
-            ),
-            radius = w * 0.82f * pulse,
-            center = c4
         )
     }
 }
 
 @Composable
-private fun AnimatedChatBubble(isUser: Boolean, text: String) {
+private fun MinimalDarkChatBubble(isUser: Boolean, text: String) {
     var appeared by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { appeared = true }
 
     AnimatedVisibility(
         visible = appeared,
-        enter = fadeIn(tween(300)) + slideInVertically(
-            animationSpec = spring(
-                dampingRatio = Spring.DampingRatioLowBouncy,
-                stiffness = Spring.StiffnessMediumLow
-            ),
-            initialOffsetY = { 48 }
-        ) + scaleIn(
-            initialScale = 0.94f,
-            animationSpec = spring(dampingRatio = Spring.DampingRatioLowBouncy)
+        enter = fadeIn(tween(260)) + slideInVertically(
+            animationSpec = spring(dampingRatio = 0.85f, stiffness = 420f),
+            initialOffsetY = { 32 }
         )
     ) {
-        val bubbleShape = RoundedCornerShape(
-            topStart = 22.dp,
-            topEnd = 22.dp,
-            bottomStart = if (isUser) 22.dp else 6.dp,
-            bottomEnd = if (isUser) 6.dp else 22.dp
-        )
-
+        val shape = RoundedCornerShape(22.dp)
         Box(
             modifier = Modifier.fillMaxWidth(),
             contentAlignment = if (isUser) Alignment.CenterEnd else Alignment.CenterStart
         ) {
             Box(
                 modifier = Modifier
-                    .widthIn(max = 335.dp)
-                    .iosLiquidGlass(
-                        shape = bubbleShape,
-                        tint = if (isUser) Color(0x992563EB) else Color(0x6613192E),
-                        borderColors = if (isUser) {
-                            listOf(Color(0xB3FFFFFF), Color(0x8093C5FD), Color(0x80C084FC))
-                        } else {
-                            listOf(Color(0x73FFFFFF), Color(0x66A78BFA), Color(0x4D38BDF8))
-                        }
+                    .widthIn(max = 315.dp)
+                    .clip(shape)
+                    .background(
+                        if (isUser) Color(0xFF21402F) else Color(0xFF15181C)
                     )
-                    .padding(horizontal = 16.dp, vertical = 12.dp)
+                    .border(
+                        width = 1.dp,
+                        color = if (isUser) Color(0x2686EFAC) else Color(0x14FFFFFF),
+                        shape = shape
+                    )
+                    .padding(horizontal = 18.dp, vertical = 13.dp)
             ) {
                 Text(
                     text = text,
-                    color = Color.White,
+                    color = Color(0xFFECEFF2),
                     fontSize = 15.sp,
                     lineHeight = 21.sp
                 )
@@ -1164,7 +1284,7 @@ private fun AnimatedChatBubble(isUser: Boolean, text: String) {
 }
 
 @Composable
-private fun TypingDotsBubble() {
+private fun MinimalTypingDotsBubble() {
     val transition = rememberInfiniteTransition(label = "typing")
     val dot1 by transition.animateFloat(
         initialValue = 0.25f, targetValue = 1f,
@@ -1181,90 +1301,21 @@ private fun TypingDotsBubble() {
 
     Row(
         modifier = Modifier
-            .iosLiquidGlass(
-                shape = RoundedCornerShape(20.dp),
-                tint = Color(0x6613192E)
-            )
-            .padding(horizontal = 16.dp, vertical = 14.dp),
+            .clip(RoundedCornerShape(20.dp))
+            .background(Color(0xFF15181C))
+            .border(1.dp, Color(0x14FFFFFF), RoundedCornerShape(20.dp))
+            .padding(horizontal = 16.dp, vertical = 13.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         listOf(dot1, dot2, dot3).forEach { alpha ->
             Box(
                 modifier = Modifier
-                    .size(7.dp)
+                    .size(6.dp)
                     .alpha(alpha)
                     .clip(CircleShape)
-                    .background(Color(0xFFC084FC))
+                    .background(Color(0xFF8C949E))
             )
-        }
-    }
-}
-
-@Composable
-private fun PassGrantedCard(appName: String, totalMinutes: Int, remainingSeconds: Int) {
-    var appeared by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) { appeared = true }
-
-    val mins = remainingSeconds / 60
-    val secs = remainingSeconds % 60
-    val timerText = String.format(Locale.getDefault(), "%02d:%02d", mins, secs)
-
-    AnimatedVisibility(
-        visible = appeared,
-        enter = fadeIn(tween(300)) + scaleIn(
-            initialScale = 0.90f,
-            animationSpec = spring(dampingRatio = Spring.DampingRatioLowBouncy)
-        )
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .iosLiquidGlass(
-                    shape = RoundedCornerShape(22.dp),
-                    tint = Color(0x80064E3B),
-                    borderColors = listOf(Color(0x99FFFFFF), Color(0xFF34D399), Color(0xFF38BDF8))
-                )
-        ) {
-            Row(
-                modifier = Modifier.padding(18.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "PASS GRANTED • $totalMinutes MIN",
-                        color = Color(0xFF6EE7B7),
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 1.1.sp
-                    )
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        text = "Opening $appName with live countdown pill",
-                        color = Color.White,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Medium
-                    )
-                }
-                Spacer(Modifier.width(12.dp))
-                Box(
-                    modifier = Modifier
-                        .iosLiquidGlass(
-                            shape = RoundedCornerShape(14.dp),
-                            tint = Color(0x99022C22),
-                            borderColors = listOf(Color(0x99FFFFFF), Color(0xFF34D399))
-                        )
-                        .padding(horizontal = 14.dp, vertical = 8.dp)
-                ) {
-                    Text(
-                        text = timerText,
-                        color = Color(0xFFA7F3D0),
-                        fontSize = 20.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-            }
         }
     }
 }
