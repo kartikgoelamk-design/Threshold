@@ -3,6 +3,7 @@ package com.ferhatozcelik.jetpackcomposetemplate.ui.activitys
 import android.accessibilityservice.AccessibilityServiceInfo
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.os.Build
 import android.os.Bundle
@@ -18,7 +19,10 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -35,10 +39,13 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.*
-import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -51,8 +58,14 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import com.ferhatozcelik.jetpackcomposetemplate.R
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
 import java.util.Locale
+import kotlin.math.PI
+import kotlin.math.sin
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -79,7 +92,7 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun rememberSampledSceneryBitmap(
     @DrawableRes resId: Int,
-    maxDimension: Int = 1080
+    maxDimension: Int = 1024
 ): ImageBitmap? {
     val ctx = LocalContext.current
     return remember(resId, maxDimension) {
@@ -92,10 +105,8 @@ private fun rememberSampledSceneryBitmap(
             var sampleSize = 1
             val srcW = boundsOpts.outWidth
             val srcH = boundsOpts.outHeight
-            if (srcW > maxDimension || srcH > maxDimension) {
-                val halfW = srcW / 2
-                val halfH = srcH / 2
-                while ((halfW / sampleSize) >= maxDimension && (halfH / sampleSize) >= maxDimension) {
+            if (srcW > 0 && srcH > 0) {
+                while ((srcW / sampleSize) > maxDimension || (srcH / sampleSize) > maxDimension) {
                     sampleSize *= 2
                 }
             }
@@ -103,6 +114,7 @@ private fun rememberSampledSceneryBitmap(
             val decodeOpts = BitmapFactory.Options().apply {
                 inSampleSize = sampleSize
                 inScaled = false
+                inPreferredConfig = Bitmap.Config.ARGB_8888
             }
             BitmapFactory.decodeResource(ctx.resources, resId, decodeOpts)?.asImageBitmap()
         } catch (_: Throwable) {
@@ -185,8 +197,62 @@ object ScreenTimeVaultStore {
     private const val PREFS = "threshold_prefs"
     private const val KEY_SCENERY_ID = "selected_scenery_theme_id"
     private const val KEY_GOAL_HOURS = "daily_goal_hours"
-    private const val KEY_TIME_SAVED_MIN = "time_saved_minutes"
-    private const val KEY_TIMES_STOPPED = "times_stopped_count"
+
+    private const val KEY_TODAY_DATE = "vault_today_date"
+    private const val KEY_TODAY_SAVED_MIN = "time_saved_minutes"
+    private const val KEY_TODAY_STOPPED = "times_stopped_count"
+    private const val KEY_LAST_ANIMATED_MIN = "last_animated_saved_minutes"
+
+    private const val KEY_ALL_TIME_SAVED_MIN = "all_time_saved_minutes"
+    private const val KEY_ALL_TIME_STOPPED = "all_time_stopped_count"
+    private const val KEY_STREAK_DAYS = "focus_streak_days"
+    private const val KEY_LAST_ACTIVE_DAY = "focus_last_active_day"
+
+    private fun todayKey(): String =
+        SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+
+    private fun yesterdayKey(): String {
+        val cal = Calendar.getInstance().apply { add(Calendar.DAY_OF_YEAR, -1) }
+        return SimpleDateFormat("yyyy-MM-dd", Locale.US).format(cal.time)
+    }
+
+    private fun ensureCurrentDay(ctx: Context) {
+        val prefs = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val today = todayKey()
+        val storedDay = prefs.getString(KEY_TODAY_DATE, null)
+        if (storedDay != today) {
+            val prevSaved = prefs.getInt(KEY_TODAY_SAVED_MIN, 0)
+            val prevAllSaved = prefs.getInt(KEY_ALL_TIME_SAVED_MIN, 0)
+            val prevStopped = prefs.getInt(KEY_TODAY_STOPPED, 0)
+            val prevAllStopped = prefs.getInt(KEY_ALL_TIME_STOPPED, 0)
+
+            prefs.edit()
+                .putString(KEY_TODAY_DATE, today)
+                .putInt(KEY_TODAY_SAVED_MIN, 0)
+                .putInt(KEY_TODAY_STOPPED, 0)
+                .putInt(KEY_LAST_ANIMATED_MIN, 0)
+                .putInt(KEY_ALL_TIME_SAVED_MIN, maxOf(prevAllSaved, prevSaved))
+                .putInt(KEY_ALL_TIME_STOPPED, maxOf(prevAllStopped, prevStopped))
+                .apply()
+        }
+    }
+
+    private fun recordStreakActivity(ctx: Context) {
+        val prefs = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val today = todayKey()
+        val lastActive = prefs.getString(KEY_LAST_ACTIVE_DAY, null)
+        val currentStreak = prefs.getInt(KEY_STREAK_DAYS, 0)
+
+        val updatedStreak = when (lastActive) {
+            today -> maxOf(1, currentStreak)
+            yesterdayKey() -> currentStreak + 1
+            else -> 1
+        }
+        prefs.edit()
+            .putString(KEY_LAST_ACTIVE_DAY, today)
+            .putInt(KEY_STREAK_DAYS, updatedStreak)
+            .apply()
+    }
 
     fun getSelectedTheme(ctx: Context): SceneryTheme? {
         val raw = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_SCENERY_ID, null)
@@ -208,35 +274,92 @@ object ScreenTimeVaultStore {
             .apply()
     }
 
-    fun getTimeSavedMinutes(ctx: Context): Int =
-        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getInt(KEY_TIME_SAVED_MIN, 0)
-
-    fun addTimeSavedMinutes(ctx: Context, minutes: Int): Int {
-        val prefs = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        val updated = (prefs.getInt(KEY_TIME_SAVED_MIN, 0) + minutes).coerceAtLeast(0)
-        prefs.edit().putInt(KEY_TIME_SAVED_MIN, updated).apply()
-        return updated
+    fun getTimeSavedMinutes(ctx: Context): Int {
+        ensureCurrentDay(ctx)
+        return ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getInt(KEY_TODAY_SAVED_MIN, 0)
     }
 
-    fun getTimesStopped(ctx: Context): Int =
-        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getInt(KEY_TIMES_STOPPED, 0)
+    fun getLastAnimatedMinutes(ctx: Context): Int {
+        ensureCurrentDay(ctx)
+        return ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getInt(KEY_LAST_ANIMATED_MIN, 0)
+    }
+
+    fun setLastAnimatedMinutes(ctx: Context, minutes: Int) {
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putInt(KEY_LAST_ANIMATED_MIN, minutes.coerceAtLeast(0))
+            .apply()
+    }
+
+    fun addTimeSavedMinutes(ctx: Context, minutes: Int): Int {
+        ensureCurrentDay(ctx)
+        val prefs = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val updatedToday = (prefs.getInt(KEY_TODAY_SAVED_MIN, 0) + minutes).coerceAtLeast(0)
+        val updatedAll = (prefs.getInt(KEY_ALL_TIME_SAVED_MIN, 0) + minutes).coerceAtLeast(0)
+        prefs.edit()
+            .putInt(KEY_TODAY_SAVED_MIN, updatedToday)
+            .putInt(KEY_ALL_TIME_SAVED_MIN, updatedAll)
+            .apply()
+        if (minutes > 0) recordStreakActivity(ctx)
+        return updatedToday
+    }
+
+    fun getTimesStopped(ctx: Context): Int {
+        ensureCurrentDay(ctx)
+        return ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getInt(KEY_TODAY_STOPPED, 0)
+    }
 
     fun incrementTimesStopped(ctx: Context): Int {
+        ensureCurrentDay(ctx)
         val prefs = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        val updated = prefs.getInt(KEY_TIMES_STOPPED, 0) + 1
-        prefs.edit().putInt(KEY_TIMES_STOPPED, updated).apply()
-        return updated
+        val updatedToday = prefs.getInt(KEY_TODAY_STOPPED, 0) + 1
+        val updatedAll = prefs.getInt(KEY_ALL_TIME_STOPPED, 0) + 1
+        prefs.edit()
+            .putInt(KEY_TODAY_STOPPED, updatedToday)
+            .putInt(KEY_ALL_TIME_STOPPED, updatedAll)
+            .apply()
+        recordStreakActivity(ctx)
+        return updatedToday
+    }
+
+    fun getAllTimeSavedMinutes(ctx: Context): Int {
+        ensureCurrentDay(ctx)
+        val prefs = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        return maxOf(
+            prefs.getInt(KEY_ALL_TIME_SAVED_MIN, 0),
+            prefs.getInt(KEY_TODAY_SAVED_MIN, 0)
+        )
+    }
+
+    fun getAllTimeStopped(ctx: Context): Int {
+        ensureCurrentDay(ctx)
+        val prefs = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        return maxOf(
+            prefs.getInt(KEY_ALL_TIME_STOPPED, 0),
+            prefs.getInt(KEY_TODAY_STOPPED, 0)
+        )
+    }
+
+    fun getStreakDays(ctx: Context): Int {
+        val prefs = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val lastActive = prefs.getString(KEY_LAST_ACTIVE_DAY, null)
+        val streak = prefs.getInt(KEY_STREAK_DAYS, 0)
+        return if (lastActive == todayKey() || lastActive == yesterdayKey()) streak else 0
     }
 
     fun resetProgress(ctx: Context) {
         ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
-            .putInt(KEY_TIME_SAVED_MIN, 0)
-            .putInt(KEY_TIMES_STOPPED, 0)
+            .putInt(KEY_TODAY_SAVED_MIN, 0)
+            .putInt(KEY_TODAY_STOPPED, 0)
+            .putInt(KEY_LAST_ANIMATED_MIN, 0)
+            .putInt(KEY_ALL_TIME_SAVED_MIN, 0)
+            .putInt(KEY_ALL_TIME_STOPPED, 0)
+            .putInt(KEY_STREAK_DAYS, 0)
+            .remove(KEY_LAST_ACTIVE_DAY)
             .apply()
     }
 }
 
-private val MOTIVATIONAL_QUOTES = listOf(
+private val BASE_QUOTES = listOf(
     "You're doing great. Keep protecting your focus.",
     "One step closer to victory.",
     "One step closer to greatness.",
@@ -248,6 +371,17 @@ private val MOTIVATIONAL_QUOTES = listOf(
     "You didn't give in—that's real momentum.",
     "Deep focus is your unfair advantage."
 )
+
+private fun buildQuotePool(activeGoal: String): List<String> {
+    val cleanGoal = activeGoal.trim().trimEnd('.')
+    if (cleanGoal.isBlank()) return BASE_QUOTES
+    val goalQuotes = listOf(
+        "Every minute saved here goes straight toward: $cleanGoal.",
+        "Stay locked in—$cleanGoal is built in moments like this.",
+        "You chose progress over noise. Keep moving toward $cleanGoal."
+    )
+    return (goalQuotes + BASE_QUOTES).distinct()
+}
 
 private data class InstalledAppItem(
     val packageName: String,
@@ -268,6 +402,7 @@ private fun formatSavedTime(totalMinutes: Int): String {
 private fun ThresholdApp() {
     val ctx = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
+    val haptics = LocalHapticFeedback.current
 
     var chosenTheme by remember { mutableStateOf(ScreenTimeVaultStore.getSelectedTheme(ctx)) }
     var selectedTab by remember { mutableIntStateOf(0) }
@@ -276,8 +411,14 @@ private fun ThresholdApp() {
     var dailyGoalHours by remember { mutableIntStateOf(ScreenTimeVaultStore.getDailyGoalHours(ctx)) }
     var timeSavedMinutes by remember { mutableIntStateOf(ScreenTimeVaultStore.getTimeSavedMinutes(ctx)) }
     var timesStopped by remember { mutableIntStateOf(ScreenTimeVaultStore.getTimesStopped(ctx)) }
+    var allTimeSavedMinutes by remember { mutableIntStateOf(ScreenTimeVaultStore.getAllTimeSavedMinutes(ctx)) }
+    var allTimeStopped by remember { mutableIntStateOf(ScreenTimeVaultStore.getAllTimeStopped(ctx)) }
+    var streakDays by remember { mutableIntStateOf(ScreenTimeVaultStore.getStreakDays(ctx)) }
 
-    var currentQuote by remember { mutableStateOf(MOTIVATIONAL_QUOTES.random()) }
+    // Tracks the starting point for celebratory cascade animation when new minutes are earned
+    var cascadeFromMinutes by remember {
+        mutableIntStateOf(ScreenTimeVaultStore.getLastAnimatedMinutes(ctx))
+    }
 
     var apiKey by remember { mutableStateOf(GatekeeperEngine.getApiKey(ctx)) }
     var goalText by remember { mutableStateOf(GatekeeperEngine.getGoal(ctx)) }
@@ -287,15 +428,33 @@ private fun ThresholdApp() {
     var searchQuery by remember { mutableStateOf("") }
     var savedBanner by remember { mutableStateOf(false) }
 
+    val quotePool = remember(goalText) { buildQuotePool(goalText) }
+    var quoteIndex by remember { mutableIntStateOf((quotePool.indices).random()) }
+
+    var isFullBleedHeld by remember { mutableStateOf(false) }
+
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 serviceEnabled = isAccessibilityServiceEnabled(ctx)
                 blockedPackages = GatekeeperEngine.getBlockedPackages(ctx)
-                timeSavedMinutes = ScreenTimeVaultStore.getTimeSavedMinutes(ctx)
+
+                val prevSeen = ScreenTimeVaultStore.getLastAnimatedMinutes(ctx)
+                val latestSaved = ScreenTimeVaultStore.getTimeSavedMinutes(ctx)
+
+                cascadeFromMinutes = prevSeen
+                timeSavedMinutes = latestSaved
                 timesStopped = ScreenTimeVaultStore.getTimesStopped(ctx)
+                allTimeSavedMinutes = ScreenTimeVaultStore.getAllTimeSavedMinutes(ctx)
+                allTimeStopped = ScreenTimeVaultStore.getAllTimeStopped(ctx)
+                streakDays = ScreenTimeVaultStore.getStreakDays(ctx)
                 dailyGoalHours = ScreenTimeVaultStore.getDailyGoalHours(ctx)
-                currentQuote = MOTIVATIONAL_QUOTES.random()
+                quoteIndex = (quotePool.indices).random()
+
+                if (latestSaved > prevSeen) {
+                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                    ScreenTimeVaultStore.setLastAnimatedMinutes(ctx, latestSaved)
+                }
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -345,7 +504,7 @@ private fun ThresholdApp() {
                         .statusBarsPadding()
                 ) {
                     AnimatedVisibility(
-                        visible = !serviceEnabled,
+                        visible = !serviceEnabled && !isFullBleedHeld,
                         enter = expandVertically() + fadeIn(),
                         exit = shrinkVertically() + fadeOut()
                     ) {
@@ -388,14 +547,32 @@ private fun ThresholdApp() {
                         when (selectedTab) {
                             0 -> DottedSceneryHomeScreen(
                                 theme = activeTheme,
+                                cascadeFromMinutes = cascadeFromMinutes,
                                 timeSavedMinutes = timeSavedMinutes,
                                 timesStopped = timesStopped,
+                                allTimeSavedMinutes = allTimeSavedMinutes,
+                                allTimeStopped = allTimeStopped,
+                                streakDays = streakDays,
                                 dailyGoalHours = dailyGoalHours,
-                                quote = currentQuote,
+                                quote = quotePool[quoteIndex % quotePool.size],
+                                isFullBleedHeld = isFullBleedHeld,
+                                onFullBleedHoldChange = { held ->
+                                    if (held != isFullBleedHeld) {
+                                        isFullBleedHeld = held
+                                        if (held) {
+                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        }
+                                    }
+                                },
+                                onCycleQuote = {
+                                    quoteIndex = (quoteIndex + 1) % quotePool.size
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                },
                                 onToggleGoalHours = {
                                     val nextGoal = if (dailyGoalHours == 3) 6 else 3
                                     dailyGoalHours = nextGoal
                                     ScreenTimeVaultStore.setDailyGoalHours(ctx, nextGoal)
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 }
                             )
 
@@ -439,17 +616,27 @@ private fun ThresholdApp() {
                                 },
                                 onResetStats = {
                                     ScreenTimeVaultStore.resetProgress(ctx)
+                                    cascadeFromMinutes = 0
                                     timeSavedMinutes = 0
                                     timesStopped = 0
+                                    allTimeSavedMinutes = 0
+                                    allTimeStopped = 0
+                                    streakDays = 0
                                 }
                             )
                         }
                     }
 
-                    MinimalBottomNavBar(
-                        selectedIndex = selectedTab,
-                        onSelect = { selectedTab = it }
-                    )
+                    AnimatedVisibility(
+                        visible = !isFullBleedHeld,
+                        enter = fadeIn(tween(240)) + expandVertically(),
+                        exit = fadeOut(tween(180)) + shrinkVertically()
+                    ) {
+                        MinimalBottomNavBar(
+                            selectedIndex = selectedTab,
+                            onSelect = { selectedTab = it }
+                        )
+                    }
                 }
             }
         }
@@ -575,197 +762,483 @@ private fun PersonalityOnboardingScreen(
     }
 }
 
+private fun buildOrganicWavePath(
+    width: Float,
+    height: Float,
+    fraction: Float,
+    wavePhase: Float,
+    amplitudePx: Float
+): Path {
+    val baseY = height * (1f - fraction.coerceIn(0f, 1f))
+    return Path().apply {
+        if (fraction <= 0f) {
+            moveTo(0f, height)
+            lineTo(width, height)
+            close()
+            return@apply
+        }
+        if (fraction >= 1f) {
+            moveTo(0f, 0f)
+            lineTo(width, 0f)
+            lineTo(width, height)
+            lineTo(0f, height)
+            close()
+            return@apply
+        }
+
+        val steps = 48
+        moveTo(0f, height)
+        for (i in 0..steps) {
+            val t = i.toFloat() / steps.toFloat()
+            val x = t * width
+            val primaryWave = sin((t * 2.4f * PI + wavePhase).toDouble()).toFloat() * amplitudePx
+            val secondaryWave = sin((t * 5.2f * PI - wavePhase * 1.4f).toDouble()).toFloat() * (amplitudePx * 0.35f)
+            val y = (baseY + primaryWave + secondaryWave).coerceIn(0f, height)
+            lineTo(x, y)
+        }
+        lineTo(width, height)
+        close()
+    }
+}
+
 @Composable
 private fun DottedSceneryHomeScreen(
     theme: SceneryTheme,
+    cascadeFromMinutes: Int,
     timeSavedMinutes: Int,
     timesStopped: Int,
+    allTimeSavedMinutes: Int,
+    allTimeStopped: Int,
+    streakDays: Int,
     dailyGoalHours: Int,
     quote: String,
+    isFullBleedHeld: Boolean,
+    onFullBleedHoldChange: (Boolean) -> Unit,
+    onCycleQuote: () -> Unit,
     onToggleGoalHours: () -> Unit
 ) {
+    val haptics = LocalHapticFeedback.current
     val goalMinutes = (dailyGoalHours * 60f).coerceAtLeast(1f)
-    val rawFraction = (timeSavedMinutes / goalMinutes).coerceIn(0f, 1f)
+
+    // Celebratory cascade: start at cascadeFromMinutes and ripple smoothly up to timeSavedMinutes
+    var activeDisplayMinutes by remember(cascadeFromMinutes, timeSavedMinutes) {
+        mutableIntStateOf(
+            if (timeSavedMinutes > cascadeFromMinutes) cascadeFromMinutes else timeSavedMinutes
+        )
+    }
+
+    LaunchedEffect(cascadeFromMinutes, timeSavedMinutes) {
+        if (timeSavedMinutes > cascadeFromMinutes) {
+            delay(140L)
+            activeDisplayMinutes = timeSavedMinutes
+        } else {
+            activeDisplayMinutes = timeSavedMinutes
+        }
+    }
+
+    val rawFraction = (activeDisplayMinutes / goalMinutes).coerceIn(0f, 1f)
     val animatedFraction by animateFloatAsState(
         targetValue = rawFraction,
-        animationSpec = tween(durationMillis = 700, easing = FastOutSlowInEasing),
+        animationSpec = tween(
+            durationMillis = if (timeSavedMinutes > cascadeFromMinutes) 1150 else 650,
+            easing = FastOutSlowInEasing
+        ),
         label = "dotRevealFraction"
     )
 
+    // Live ambient animations: gentle wave contour + shimmer + faint unlit dot twinkle
+    val infinite = rememberInfiniteTransition(label = "sceneryAmbient")
+    val wavePhase by infinite.animateFloat(
+        initialValue = 0f,
+        targetValue = (2.0 * PI).toFloat(),
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 6800, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "wavePhase"
+    )
+    val shimmerPulse by infinite.animateFloat(
+        initialValue = 0.85f,
+        targetValue = 1.0f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 2600, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "shimmerPulse"
+    )
+
+    var showAllTimeStats by remember { mutableStateOf(false) }
+
     val grayMatrix = remember { ColorMatrix().apply { setToSaturation(0f) } }
-    val sampledBitmap = rememberSampledSceneryBitmap(theme.drawableRes, maxDimension = 1280)
+    val sampledBitmap = rememberSampledSceneryBitmap(theme.drawableRes, maxDimension = 1024)
+
+    // Preserve exact 3:4 full aspect ratio of the uploaded dot images
+    val exactAspectRatio = remember(sampledBitmap) {
+        if (sampledBitmap != null && sampledBitmap.height > 0) {
+            sampledBitmap.width.toFloat() / sampledBitmap.height.toFloat()
+        } else {
+            3f / 4f
+        }
+    }
 
     Column(
         modifier = Modifier
             .fillMaxSize()
             .padding(horizontal = 18.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.SpaceBetween
+        verticalArrangement = Arrangement.SpaceBetween,
+        horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Box(
+        // Top 3/5 (60%) portion — or full height while press-and-holding
+        BoxWithConstraints(
             modifier = Modifier
                 .fillMaxWidth()
-                .weight(0.60f)
-                .clip(RoundedCornerShape(28.dp))
-                .background(Color(0xFF07090B))
-                .border(1.dp, Color(0x1AFFFFFF), RoundedCornerShape(28.dp))
+                .weight(if (isFullBleedHeld) 1f else 0.60f),
+            contentAlignment = Alignment.Center
         ) {
-            if (sampledBitmap != null) {
-                Image(
-                    bitmap = sampledBitmap,
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    colorFilter = ColorFilter.colorMatrix(grayMatrix),
-                    alpha = 0.16f,
-                    modifier = Modifier.fillMaxSize()
-                )
-
-                Image(
-                    bitmap = sampledBitmap,
-                    contentDescription = theme.title,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .drawWithContent {
-                            val revealTop = size.height * (1f - animatedFraction)
-                            clipRect(
-                                left = 0f,
-                                top = revealTop,
-                                right = size.width,
-                                bottom = size.height
-                            ) {
-                                this@drawWithContent.drawContent()
-                            }
-                        }
-                )
+            val containerRatio = if (maxHeight.value > 0f) maxWidth.value / maxHeight.value else 1f
+            val frameModifier = if (containerRatio > exactAspectRatio) {
+                Modifier
+                    .fillMaxHeight()
+                    .aspectRatio(exactAspectRatio)
+            } else {
+                Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(exactAspectRatio)
             }
 
-            if (animatedFraction in 0.01f..0.99f) {
-                Canvas(modifier = Modifier.fillMaxSize()) {
-                    val lineY = size.height * (1f - animatedFraction)
-                    drawLine(
-                        brush = Brush.horizontalGradient(
-                            colors = listOf(
-                                Color.Transparent,
-                                theme.accent.copy(alpha = 0.55f),
-                                Color.White.copy(alpha = 0.65f),
-                                theme.accent.copy(alpha = 0.55f),
-                                Color.Transparent
-                            )
-                        ),
-                        start = Offset(0f, lineY),
-                        end = Offset(size.width, lineY),
-                        strokeWidth = 2.dp.toPx()
+            Box(
+                modifier = frameModifier
+                    .clip(RoundedCornerShape(28.dp))
+                    .background(Color(0xFF07090B))
+                    .border(
+                        width = 1.dp,
+                        color = if (isFullBleedHeld) theme.accent.copy(alpha = 0.45f) else Color(0x1FFFFFFF),
+                        shape = RoundedCornerShape(28.dp)
                     )
+                    .pointerInput(Unit) {
+                        awaitEachGesture {
+                            awaitFirstDown(requireUnconsumed = false)
+                            val up = withTimeoutOrNull(260L) {
+                                waitForUpOrCancellation()
+                            }
+                            if (up == null) {
+                                // Long-press engaged: expand to unobstructed full-bleed mode
+                                onFullBleedHoldChange(true)
+                                waitForUpOrCancellation()
+                                onFullBleedHoldChange(false)
+                            }
+                        }
+                    }
+            ) {
+                if (sampledBitmap != null) {
+                    // Unlit upper layer: subtle monochrome circular dots
+                    Image(
+                        bitmap = sampledBitmap,
+                        contentDescription = null,
+                        contentScale = ContentScale.Fit,
+                        colorFilter = ColorFilter.colorMatrix(grayMatrix),
+                        alpha = 0.14f + (1f - shimmerPulse) * 0.18f,
+                        modifier = Modifier.fillMaxSize()
+                    )
+
+                    // Lit lower layer: clipped with an organic wave contour rising from bottom
+                    Image(
+                        bitmap = sampledBitmap,
+                        contentDescription = theme.title,
+                        contentScale = ContentScale.Fit,
+                        alpha = 0.90f + (shimmerPulse - 0.85f) * 0.66f,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .drawWithContent {
+                                val wavePath = buildOrganicWavePath(
+                                    width = size.width,
+                                    height = size.height,
+                                    fraction = animatedFraction,
+                                    wavePhase = wavePhase,
+                                    amplitudePx = 7.dp.toPx()
+                                )
+                                clipPath(wavePath) {
+                                    this@drawWithContent.drawContent()
+                                }
+                            }
+                    )
+                }
+
+                // Glowing organic wave crest line + faint starlight dots in unlit sky
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val w = size.width
+                    val h = size.height
+
+                    // Subtle twinkling unlit dots above the waterline
+                    val maxUnlitY = h * (1f - animatedFraction) - 18.dp.toPx()
+                    if (maxUnlitY > 24.dp.toPx()) {
+                        val stars = listOf(
+                            0.18f to 0.14f, 0.42f to 0.10f, 0.76f to 0.16f,
+                            0.28f to 0.28f, 0.64f to 0.24f, 0.84f to 0.34f,
+                            0.14f to 0.42f, 0.52f to 0.38f, 0.71f to 0.46f
+                        )
+                        stars.forEachIndexed { idx, (sx, sy) ->
+                            val py = h * sy
+                            if (py < maxUnlitY) {
+                                val twinkle = (0.12f + 0.22f * sin(wavePhase + idx * 1.1f)).coerceIn(0.05f, 0.35f)
+                                drawCircle(
+                                    color = Color.White.copy(alpha = twinkle),
+                                    radius = 1.8.dp.toPx(),
+                                    center = Offset(w * sx, py)
+                                )
+                            }
+                        }
+                    }
+
+                    // Organic glowing crest line along the wave boundary
+                    if (animatedFraction in 0.01f..0.99f) {
+                        val baseY = h * (1f - animatedFraction)
+                        val amp = 7.dp.toPx()
+                        val crestPath = Path()
+                        val steps = 48
+                        for (i in 0..steps) {
+                            val t = i.toFloat() / steps.toFloat()
+                            val x = t * w
+                            val primary = sin((t * 2.4f * PI + wavePhase).toDouble()).toFloat() * amp
+                            val secondary = sin((t * 5.2f * PI - wavePhase * 1.4f).toDouble()).toFloat() * (amp * 0.35f)
+                            val y = (baseY + primary + secondary).coerceIn(0f, h)
+                            if (i == 0) crestPath.moveTo(x, y) else crestPath.lineTo(x, y)
+                        }
+
+                        drawPath(
+                            path = crestPath,
+                            brush = Brush.horizontalGradient(
+                                colors = listOf(
+                                    Color.Transparent,
+                                    theme.accent.copy(alpha = 0.45f),
+                                    Color.White.copy(alpha = 0.75f),
+                                    theme.accent.copy(alpha = 0.45f),
+                                    Color.Transparent
+                                )
+                            ),
+                            style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round)
+                        )
+                    }
                 }
             }
         }
 
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(0.40f)
-                .padding(top = 16.dp, bottom = 6.dp),
-            verticalArrangement = Arrangement.SpaceBetween,
-            horizontalAlignment = Alignment.CenterHorizontally
+        // Bottom 2/5 (40%) portion: Tap-to-Cycle Quote + Tap-to-Flip Stats Card
+        AnimatedVisibility(
+            visible = !isFullBleedHeld,
+            enter = fadeIn(tween(240)) + expandVertically(),
+            exit = fadeOut(tween(180)) + shrinkVertically()
         ) {
-            Box(
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .weight(1f)
-                    .padding(horizontal = 12.dp),
-                contentAlignment = Alignment.Center
+                    .heightIn(min = 190.dp)
+                    .padding(top = 14.dp, bottom = 6.dp),
+                verticalArrangement = Arrangement.SpaceBetween,
+                horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                Text(
-                    text = "“$quote”",
-                    color = Color(0xFFD6DCE2),
-                    fontSize = 17.sp,
-                    fontFamily = FontFamily.Serif,
-                    lineHeight = 25.sp,
-                    textAlign = TextAlign.Center
-                )
-            }
-
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .darkGlassCard(
-                        shape = RoundedCornerShape(22.dp),
-                        tint = Color(0xFF0E1115),
-                        borderColor = Color(0x1FFFFFFF)
-                    )
-                    .padding(horizontal = 20.dp, vertical = 16.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                // Tap-to-cycle motivational quote
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null
+                        ) { onCycleQuote() }
+                        .padding(horizontal = 12.dp, vertical = 14.dp),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Column {
+                    AnimatedContent(
+                        targetState = quote,
+                        transitionSpec = {
+                            (fadeIn(tween(280)) + slideInVertically { 14 })
+                                .togetherWith(fadeOut(tween(200)) + slideOutVertically { -14 })
+                        },
+                        label = "quoteCycle"
+                    ) { activeQuote ->
                         Text(
-                            text = "TIMES STOPPED",
-                            color = Color(0xFF7D858E),
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = 1.4.sp
-                        )
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            text = "$timesStopped",
-                            color = Color.White,
-                            fontSize = 26.sp,
-                            fontFamily = FontFamily.Serif
-                        )
-                    }
-
-                    Box(
-                        modifier = Modifier
-                            .width(1.dp)
-                            .height(38.dp)
-                            .background(Color(0x1FFFFFFF))
-                    )
-
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text(
-                            text = "TIME SAVED",
-                            color = Color(0xFF7D858E),
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = 1.4.sp
-                        )
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            text = formatSavedTime(timeSavedMinutes),
-                            color = theme.accent,
-                            fontSize = 26.sp,
-                            fontFamily = FontFamily.Serif
+                            text = "“$activeQuote”",
+                            color = Color(0xFFD6DCE2),
+                            fontSize = 17.sp,
+                            fontFamily = FontFamily.Serif,
+                            lineHeight = 25.sp,
+                            textAlign = TextAlign.Center
                         )
                     }
+                }
 
-                    Box(
-                        modifier = Modifier
-                            .iosBounceClick { onToggleGoalHours() }
-                            .darkGlassCard(
-                                shape = RoundedCornerShape(12.dp),
-                                tint = Color(0xFF171B20),
-                                borderColor = Color(0x2BFFFFFF)
-                            )
-                            .padding(horizontal = 12.dp, vertical = 9.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text(
-                                text = "GOAL",
-                                color = Color(0xFF7D858E),
-                                fontSize = 9.sp,
-                                fontWeight = FontWeight.Bold,
-                                letterSpacing = 1.sp
-                            )
-                            Text(
-                                text = "${dailyGoalHours}h",
-                                color = Color.White,
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.SemiBold
-                            )
+                // Tap-to-Flip Stats Card: Today <-> All-Time + Streak
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .iosBounceClick(scaleDown = 0.98f) {
+                            showAllTimeStats = !showAllTimeStats
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        }
+                        .darkGlassCard(
+                            shape = RoundedCornerShape(22.dp),
+                            tint = Color(0xFF0E1115),
+                            borderColor = Color(0x1FFFFFFF)
+                        )
+                        .padding(horizontal = 20.dp, vertical = 16.dp)
+                ) {
+                    AnimatedContent(
+                        targetState = showAllTimeStats,
+                        transitionSpec = {
+                            (fadeIn(tween(260)) + slideInVertically { if (targetState) 18 else -18 })
+                                .togetherWith(fadeOut(tween(180)) + slideOutVertically { if (targetState) -18 else 18 })
+                        },
+                        label = "statsFlip"
+                    ) { isAllTime ->
+                        if (!isAllTime) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column {
+                                    Text(
+                                        text = "TIMES STOPPED",
+                                        color = Color(0xFF7D858E),
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        letterSpacing = 1.4.sp
+                                    )
+                                    Spacer(Modifier.height(4.dp))
+                                    Text(
+                                        text = "$timesStopped",
+                                        color = Color.White,
+                                        fontSize = 26.sp,
+                                        fontFamily = FontFamily.Serif
+                                    )
+                                }
+
+                                Box(
+                                    modifier = Modifier
+                                        .width(1.dp)
+                                        .height(38.dp)
+                                        .background(Color(0x1FFFFFFF))
+                                )
+
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Text(
+                                        text = "TIME SAVED",
+                                        color = Color(0xFF7D858E),
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        letterSpacing = 1.4.sp
+                                    )
+                                    Spacer(Modifier.height(4.dp))
+                                    Text(
+                                        text = formatSavedTime(timeSavedMinutes),
+                                        color = theme.accent,
+                                        fontSize = 26.sp,
+                                        fontFamily = FontFamily.Serif
+                                    )
+                                }
+
+                                Box(
+                                    modifier = Modifier
+                                        .iosBounceClick { onToggleGoalHours() }
+                                        .darkGlassCard(
+                                            shape = RoundedCornerShape(12.dp),
+                                            tint = Color(0xFF171B20),
+                                            borderColor = Color(0x2BFFFFFF)
+                                        )
+                                        .padding(horizontal = 12.dp, vertical = 9.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                        Text(
+                                            text = "GOAL",
+                                            color = Color(0xFF7D858E),
+                                            fontSize = 9.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            letterSpacing = 1.sp
+                                        )
+                                        Text(
+                                            text = "${dailyGoalHours}h",
+                                            color = Color.White,
+                                            fontSize = 14.sp,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                    }
+                                }
+                            }
+                        } else {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column {
+                                    Text(
+                                        text = "ALL-TIME SAVED",
+                                        color = Color(0xFF7D858E),
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        letterSpacing = 1.4.sp
+                                    )
+                                    Spacer(Modifier.height(4.dp))
+                                    Text(
+                                        text = formatSavedTime(allTimeSavedMinutes),
+                                        color = theme.accent,
+                                        fontSize = 26.sp,
+                                        fontFamily = FontFamily.Serif
+                                    )
+                                }
+
+                                Box(
+                                    modifier = Modifier
+                                        .width(1.dp)
+                                        .height(38.dp)
+                                        .background(Color(0x1FFFFFFF))
+                                )
+
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Text(
+                                        text = "TOTAL STOPPED",
+                                        color = Color(0xFF7D858E),
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        letterSpacing = 1.4.sp
+                                    )
+                                    Spacer(Modifier.height(4.dp))
+                                    Text(
+                                        text = "$allTimeStopped",
+                                        color = Color.White,
+                                        fontSize = 26.sp,
+                                        fontFamily = FontFamily.Serif
+                                    )
+                                }
+
+                                Box(
+                                    modifier = Modifier
+                                        .darkGlassCard(
+                                            shape = RoundedCornerShape(12.dp),
+                                            tint = Color(0xFF171B20),
+                                            borderColor = theme.accent.copy(alpha = 0.45f)
+                                        )
+                                        .padding(horizontal = 12.dp, vertical = 9.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                        Text(
+                                            text = "STREAK",
+                                            color = Color(0xFF7D858E),
+                                            fontSize = 9.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            letterSpacing = 1.sp
+                                        )
+                                        Text(
+                                            text = "${streakDays}d",
+                                            color = Color.White,
+                                            fontSize = 14.sp,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }
