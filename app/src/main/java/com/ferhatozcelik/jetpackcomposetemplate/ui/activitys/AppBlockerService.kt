@@ -40,6 +40,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -71,7 +72,8 @@ import kotlin.math.sin
 data class GatekeeperReply(
     val message: String,
     val unlocked: Boolean,
-    val grantMinutes: Int = 5
+    val grantMinutes: Int = 5,
+    val savedMinutesBanked: Int = 0
 )
 
 object GatekeeperEngine {
@@ -364,15 +366,18 @@ object GatekeeperEngine {
         val unlocked = minutes > 0
         logCheckinMemory(ctx, appName, latestUserExcuse, finalMsg, unlocked, minutes)
 
-        if (!unlocked) {
-            val requested = extractRequestedMinutes(latestUserExcuse)
+        val requested = extractRequestedMinutes(latestUserExcuse)
+        val banked = if (!unlocked) {
             creditSavedTimeOnce(ctx, pkg, requested)
+        } else {
+            0
         }
 
         GatekeeperReply(
             message = finalMsg,
             unlocked = unlocked,
-            grantMinutes = if (unlocked) minutes else 5
+            grantMinutes = if (unlocked) minutes else requested,
+            savedMinutesBanked = if (banked > 0) banked else requested
         )
     }
 
@@ -652,7 +657,14 @@ class GatekeeperActivity : ComponentActivity() {
     }
 }
 
-private data class GrantedPassState(
+private enum class GatekeeperVisualState {
+    NEUTRAL,
+    DENIED_RED,
+    GRANTED_GREEN
+}
+
+private data class PassTicketUiModel(
+    val isGrantedAccess: Boolean,
     val minutes: Int,
     val reason: String
 )
@@ -672,7 +684,25 @@ private fun GatekeeperScreen(
 
     var input by remember(sessionNonce) { mutableStateOf("") }
     var loading by remember(sessionNonce) { mutableStateOf(false) }
-    var grantedPass by remember(sessionNonce) { mutableStateOf<GrantedPassState?>(null) }
+    var passTicket by remember(sessionNonce) {
+        mutableStateOf<PassTicketUiModel?>(
+            if (isExpiredPass) {
+                PassTicketUiModel(
+                    isGrantedAccess = false,
+                    minutes = GatekeeperEngine.getLastGrantedMinutes(targetPkg),
+                    reason = "Session ended"
+                )
+            } else {
+                null
+            }
+        )
+    }
+    var visualState by remember(sessionNonce, isExpiredPass) {
+        mutableStateOf(
+            if (isExpiredPass) GatekeeperVisualState.DENIED_RED
+            else GatekeeperVisualState.NEUTRAL
+        )
+    }
 
     val initialPrompt = remember(sessionNonce, appName, isExpiredPass) {
         if (isExpiredPass) {
@@ -717,14 +747,14 @@ private fun GatekeeperScreen(
         }
     }
 
-    LaunchedEffect(messages.size, loading, grantedPass) {
+    LaunchedEffect(messages.size, loading, passTicket) {
         if (messages.isNotEmpty()) {
             listState.animateScrollToItem(messages.lastIndex)
         }
     }
 
     fun handleWalkAway() {
-        if (!isExpiredPass && grantedPass == null) {
+        if (!isExpiredPass && passTicket?.isGrantedAccess != true) {
             GatekeeperEngine.creditSavedTimeOnce(ctx, targetPkg, 10)
         }
         onDismissHome()
@@ -732,15 +762,26 @@ private fun GatekeeperScreen(
 
     BackHandler { handleWalkAway() }
 
+    val screenBorderColor by animateColorAsState(
+        targetValue = when (visualState) {
+            GatekeeperVisualState.DENIED_RED -> Color(0x80EF4444)
+            GatekeeperVisualState.GRANTED_GREEN -> Color(0x8010B981)
+            GatekeeperVisualState.NEUTRAL -> Color.Transparent
+        },
+        animationSpec = tween(420),
+        label = "screenEdgeGlow"
+    )
+
     Surface(
         modifier = Modifier.fillMaxSize(),
         color = Color(0xFF07090B)
     ) {
-        Box(modifier = Modifier.fillMaxSize()) {
-            DarkMovingTopAurora(
-                isExpiredPass = isExpiredPass,
-                isGranted = grantedPass != null
-            )
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .border(width = 2.dp, color = screenBorderColor)
+        ) {
+            DarkMovingTopAurora(visualState = visualState)
 
             Column(
                 modifier = Modifier
@@ -773,17 +814,42 @@ private fun GatekeeperScreen(
                         )
                     }
 
+                    val pillBg by animateColorAsState(
+                        targetValue = when (visualState) {
+                            GatekeeperVisualState.DENIED_RED -> Color(0xCC2A1014)
+                            GatekeeperVisualState.GRANTED_GREEN -> Color(0xCC0D281E)
+                            GatekeeperVisualState.NEUTRAL -> Color(0xCC181D20)
+                        },
+                        label = "headerPillBg"
+                    )
+                    val pillBorder by animateColorAsState(
+                        targetValue = when (visualState) {
+                            GatekeeperVisualState.DENIED_RED -> Color(0x66F87171)
+                            GatekeeperVisualState.GRANTED_GREEN -> Color(0x6634D399)
+                            GatekeeperVisualState.NEUTRAL -> Color(0x1FFFFFFF)
+                        },
+                        label = "headerPillBorder"
+                    )
+
                     Box(
                         modifier = Modifier
                             .align(Alignment.Center)
                             .clip(RoundedCornerShape(999.dp))
-                            .background(Color(0xCC181D20))
-                            .border(1.dp, Color(0x1FFFFFFF), RoundedCornerShape(999.dp))
+                            .background(pillBg)
+                            .border(1.dp, pillBorder, RoundedCornerShape(999.dp))
                             .padding(horizontal = 18.dp, vertical = 7.dp)
                     ) {
                         Text(
-                            text = if (isExpiredPass) "Gatekeeper • Time's Up" else "Gatekeeper • Check In",
-                            color = Color(0xFFD0D6DC),
+                            text = when (visualState) {
+                                GatekeeperVisualState.DENIED_RED -> "Gatekeeper • Access Denied"
+                                GatekeeperVisualState.GRANTED_GREEN -> "Gatekeeper • Pass Ready"
+                                GatekeeperVisualState.NEUTRAL -> "Gatekeeper • Check In"
+                            },
+                            color = when (visualState) {
+                                GatekeeperVisualState.DENIED_RED -> Color(0xFFFCA5A5)
+                                GatekeeperVisualState.GRANTED_GREEN -> Color(0xFF6EE7B7)
+                                GatekeeperVisualState.NEUTRAL -> Color(0xFFD0D6DC)
+                            },
                             fontSize = 13.sp,
                             fontWeight = FontWeight.Medium
                         )
@@ -793,8 +859,12 @@ private fun GatekeeperScreen(
                 Spacer(Modifier.height(4.dp))
 
                 Text(
-                    text = "$appName • ${if (isExpiredPass) "Locked" else GatekeeperEngine.getStrictness(ctx)}",
-                    color = Color(0xFF7D858E),
+                    text = "$appName • ${if (visualState == GatekeeperVisualState.DENIED_RED) "Locked" else GatekeeperEngine.getStrictness(ctx)}",
+                    color = when (visualState) {
+                        GatekeeperVisualState.DENIED_RED -> Color(0xFFF87171)
+                        GatekeeperVisualState.GRANTED_GREEN -> Color(0xFF34D399)
+                        GatekeeperVisualState.NEUTRAL -> Color(0xFF7D858E)
+                    },
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Medium,
                     modifier = Modifier.align(Alignment.CenterHorizontally)
@@ -809,7 +879,11 @@ private fun GatekeeperScreen(
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     itemsIndexed(messages) { _, (isUser, text) ->
-                        MinimalDarkChatBubble(isUser = isUser, text = text)
+                        MinimalDarkChatBubble(
+                            isUser = isUser,
+                            text = text,
+                            visualState = visualState
+                        )
                     }
 
                     if (loading) {
@@ -818,25 +892,38 @@ private fun GatekeeperScreen(
                         }
                     }
 
-                    grantedPass?.let { pass ->
+                    passTicket?.let { ticket ->
                         item {
                             InteractivePullTicketPass(
                                 appName = appName,
                                 appIcon = appIconBitmap,
-                                minutes = pass.minutes,
-                                onUnlocked = {
-                                    GatekeeperEngine.grantUnlock(
-                                        targetPkg,
-                                        appName,
-                                        pass.minutes,
-                                        pass.reason
-                                    )
-                                    onLaunchApp(targetPkg)
+                                ticket = ticket,
+                                onActionTriggered = {
+                                    if (ticket.isGrantedAccess) {
+                                        GatekeeperEngine.grantUnlock(
+                                            targetPkg,
+                                            appName,
+                                            ticket.minutes,
+                                            ticket.reason
+                                        )
+                                        onLaunchApp(targetPkg)
+                                    } else {
+                                        onDismissHome()
+                                    }
                                 }
                             )
                         }
                     }
                 }
+
+                val inputBorderColor by animateColorAsState(
+                    targetValue = when (visualState) {
+                        GatekeeperVisualState.DENIED_RED -> Color(0x4DF87171)
+                        GatekeeperVisualState.GRANTED_GREEN -> Color(0x4D34D399)
+                        GatekeeperVisualState.NEUTRAL -> Color(0x22FFFFFF)
+                    },
+                    label = "inputBorder"
+                )
 
                 Row(
                     modifier = Modifier
@@ -852,7 +939,7 @@ private fun GatekeeperScreen(
                             .weight(1f)
                             .clip(RoundedCornerShape(999.dp))
                             .background(Color(0xFF131619))
-                            .border(1.dp, Color(0x22FFFFFF), RoundedCornerShape(999.dp))
+                            .border(1.dp, inputBorderColor, RoundedCornerShape(999.dp))
                     ) {
                         OutlinedTextField(
                             value = input,
@@ -913,8 +1000,17 @@ private fun GatekeeperScreen(
                                     loading = false
                                     messages = messages + (false to reply.message)
                                     if (reply.unlocked) {
-                                        grantedPass = GrantedPassState(
+                                        visualState = GatekeeperVisualState.GRANTED_GREEN
+                                        passTicket = PassTicketUiModel(
+                                            isGrantedAccess = true,
                                             minutes = reply.grantMinutes,
+                                            reason = userMsg
+                                        )
+                                    } else {
+                                        visualState = GatekeeperVisualState.DENIED_RED
+                                        passTicket = PassTicketUiModel(
+                                            isGrantedAccess = false,
+                                            minutes = reply.savedMinutesBanked,
                                             reason = userMsg
                                         )
                                     }
@@ -939,13 +1035,13 @@ private fun GatekeeperScreen(
 private fun InteractivePullTicketPass(
     appName: String,
     appIcon: androidx.compose.ui.graphics.ImageBitmap?,
-    minutes: Int,
-    onUnlocked: () -> Unit
+    ticket: PassTicketUiModel,
+    onActionTriggered: () -> Unit
 ) {
     val density = LocalDensity.current
     val maxPullPx = with(density) { 88.dp.toPx() }
-    var dragOffsetPx by remember { mutableFloatStateOf(0f) }
-    var unlockedTriggered by remember { mutableStateOf(false) }
+    var dragOffsetPx by remember(ticket) { mutableFloatStateOf(0f) }
+    var triggered by remember(ticket) { mutableStateOf(false) }
 
     val animatedOffsetPx by animateFloatAsState(
         targetValue = dragOffsetPx,
@@ -953,15 +1049,28 @@ private fun InteractivePullTicketPass(
         label = "ticketPullOffset"
     )
 
-    val creamPaper = Color(0xFFF3EFE2)
-    val warmInk = Color(0xFF1A1916)
-    val mutedInk = Color(0xFF7A7365)
+    val isGreen = ticket.isGrantedAccess
+    val paperColor = if (isGreen) Color(0xFFF3EFE2) else Color(0xFF281115)
+    val primaryInk = if (isGreen) Color(0xFF1A1916) else Color(0xFFFEE2E2)
+    val secondaryInk = if (isGreen) Color(0xFF15803D) else Color(0xFFFCA5A5)
+    val surroundBorderColor = if (isGreen) Color(0xFF10B981) else Color(0xFFEF4444)
+    val surroundHaloColor = if (isGreen) Color(0x3310B981) else Color(0x33EF4444)
     val cutoutBg = Color(0xFF07090B)
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(top = 6.dp),
+            .padding(top = 6.dp)
+            .shadow(
+                elevation = 18.dp,
+                shape = RoundedCornerShape(22.dp),
+                ambientColor = surroundBorderColor,
+                spotColor = surroundBorderColor
+            )
+            .clip(RoundedCornerShape(22.dp))
+            .background(surroundHaloColor)
+            .border(width = 2.dp, color = surroundBorderColor, shape = RoundedCornerShape(22.dp))
+            .padding(8.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Row(
@@ -974,8 +1083,8 @@ private fun InteractivePullTicketPass(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxHeight()
-                    .clip(RoundedCornerShape(topStart = 20.dp, bottomStart = 20.dp, topEnd = 10.dp, bottomEnd = 10.dp))
-                    .background(creamPaper)
+                    .clip(RoundedCornerShape(topStart = 16.dp, bottomStart = 16.dp, topEnd = 8.dp, bottomEnd = 8.dp))
+                    .background(paperColor)
             ) {
                 Box(
                     modifier = Modifier
@@ -998,11 +1107,11 @@ private fun InteractivePullTicketPass(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "PASS",
-                            color = mutedInk,
+                            text = if (isGreen) "ACCESS PASS" else "FOCUS PASS • SAVED",
+                            color = secondaryInk,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Bold,
-                            letterSpacing = 1.6.sp
+                            letterSpacing = 1.4.sp
                         )
 
                         Row(
@@ -1020,7 +1129,7 @@ private fun InteractivePullTicketPass(
                             }
                             Text(
                                 text = appName,
-                                color = mutedInk,
+                                color = secondaryInk,
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Medium
                             )
@@ -1028,9 +1137,9 @@ private fun InteractivePullTicketPass(
                     }
 
                     Text(
-                        text = "$minutes min",
-                        color = warmInk,
-                        fontSize = 42.sp,
+                        text = if (isGreen) "${ticket.minutes} min" else "+${ticket.minutes} min saved",
+                        color = primaryInk,
+                        fontSize = if (isGreen) 42.sp else 32.sp,
                         fontFamily = FontFamily.Serif,
                         fontWeight = FontWeight.Normal,
                         letterSpacing = (-1).sp
@@ -1045,7 +1154,7 @@ private fun InteractivePullTicketPass(
                     .padding(vertical = 10.dp)
             ) {
                 drawLine(
-                    color = Color(0xFF9C9484),
+                    color = surroundBorderColor.copy(alpha = 0.75f),
                     start = Offset(size.width / 2f, 0f),
                     end = Offset(size.width / 2f, size.height),
                     strokeWidth = 3f,
@@ -1058,30 +1167,30 @@ private fun InteractivePullTicketPass(
                     .offset { IntOffset(animatedOffsetPx.roundToInt(), 0) }
                     .width(96.dp)
                     .fillMaxHeight()
-                    .clip(RoundedCornerShape(topStart = 10.dp, bottomStart = 10.dp, topEnd = 20.dp, bottomEnd = 20.dp))
-                    .background(creamPaper)
+                    .clip(RoundedCornerShape(topStart = 8.dp, bottomStart = 8.dp, topEnd = 16.dp, bottomEnd = 16.dp))
+                    .background(paperColor)
                     .draggable(
                         orientation = Orientation.Horizontal,
                         state = rememberDraggableState { delta ->
-                            if (!unlockedTriggered) {
+                            if (!triggered) {
                                 dragOffsetPx = (dragOffsetPx + delta).coerceIn(0f, maxPullPx)
                                 if (dragOffsetPx >= maxPullPx * 0.72f) {
-                                    unlockedTriggered = true
-                                    onUnlocked()
+                                    triggered = true
+                                    onActionTriggered()
                                 }
                             }
                         },
                         onDragStopped = {
-                            if (!unlockedTriggered) {
+                            if (!triggered) {
                                 dragOffsetPx = 0f
                             }
                         }
                     )
                     .clickable {
-                        if (!unlockedTriggered) {
-                            unlockedTriggered = true
+                        if (!triggered) {
+                            triggered = true
                             dragOffsetPx = maxPullPx
-                            onUnlocked()
+                            onActionTriggered()
                         }
                     },
                 contentAlignment = Alignment.Center
@@ -1091,15 +1200,15 @@ private fun InteractivePullTicketPass(
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Text(
-                        text = "PULL",
-                        color = mutedInk,
+                        text = if (isGreen) "PULL" else "RETURN",
+                        color = secondaryInk,
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Bold,
                         letterSpacing = 1.4.sp
                     )
                     Text(
                         text = "→",
-                        color = warmInk,
+                        color = primaryInk,
                         fontSize = 22.sp,
                         fontWeight = FontWeight.Medium
                     )
@@ -1107,32 +1216,32 @@ private fun InteractivePullTicketPass(
             }
         }
 
+        Spacer(Modifier.height(6.dp))
+
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 10.dp)
-                .clip(RoundedCornerShape(bottomStart = 14.dp, bottomEnd = 14.dp))
-                .background(Color(0xFF131619))
-                .border(
-                    1.dp,
-                    Color(0x1AFFFFFF),
-                    RoundedCornerShape(bottomStart = 14.dp, bottomEnd = 14.dp)
-                )
-                .padding(vertical = 9.dp),
+                .clip(RoundedCornerShape(12.dp))
+                .background(if (isGreen) Color(0xFF0B291E) else Color(0xFF2B0E12))
+                .padding(vertical = 8.dp),
             contentAlignment = Alignment.Center
         ) {
             Text(
-                text = "Slide or pull tab to unlock $appName",
-                color = Color(0xFF8C949E),
+                text = if (isGreen) {
+                    "Slide or pull tab to unlock $appName"
+                } else {
+                    "Time banked • Pull tab to return to focus"
+                },
+                color = if (isGreen) Color(0xFF6EE7B7) else Color(0xFFFCA5A5),
                 fontSize = 12.sp,
-                fontWeight = FontWeight.Medium
+                fontWeight = FontWeight.SemiBold
             )
         }
     }
 }
 
 @Composable
-private fun DarkMovingTopAurora(isExpiredPass: Boolean, isGranted: Boolean) {
+private fun DarkMovingTopAurora(visualState: GatekeeperVisualState) {
     val infinite = rememberInfiniteTransition(label = "darkTopAurora")
     val phase by infinite.animateFloat(
         initialValue = 0f,
@@ -1153,21 +1262,35 @@ private fun DarkMovingTopAurora(isExpiredPass: Boolean, isGranted: Boolean) {
         label = "auroraBreathe"
     )
 
-    val emeraldGlow = when {
-        isExpiredPass -> Color(0x3D991B1B)
-        isGranted -> Color(0x47065F46)
-        else -> Color(0x42065F46)
-    }
-    val midnightBlueGlow = when {
-        isExpiredPass -> Color(0x387F1D1D)
-        isGranted -> Color(0x3D1E3A8A)
-        else -> Color(0x471E3A8A)
-    }
-    val darkPurpleGlow = when {
-        isExpiredPass -> Color(0x2E881337)
-        isGranted -> Color(0x333B0764)
-        else -> Color(0x3D4C1D95)
-    }
+    val primaryGlow by animateColorAsState(
+        targetValue = when (visualState) {
+            GatekeeperVisualState.DENIED_RED -> Color(0x66DC2626)
+            GatekeeperVisualState.GRANTED_GREEN -> Color(0x6610B981)
+            GatekeeperVisualState.NEUTRAL -> Color(0x42065F46)
+        },
+        animationSpec = tween(420),
+        label = "auroraPrimary"
+    )
+
+    val secondaryGlow by animateColorAsState(
+        targetValue = when (visualState) {
+            GatekeeperVisualState.DENIED_RED -> Color(0x59991B1B)
+            GatekeeperVisualState.GRANTED_GREEN -> Color(0x59047857)
+            GatekeeperVisualState.NEUTRAL -> Color(0x471E3A8A)
+        },
+        animationSpec = tween(420),
+        label = "auroraSecondary"
+    )
+
+    val tertiaryGlow by animateColorAsState(
+        targetValue = when (visualState) {
+            GatekeeperVisualState.DENIED_RED -> Color(0x477F1D1D)
+            GatekeeperVisualState.GRANTED_GREEN -> Color(0x47065F46)
+            GatekeeperVisualState.NEUTRAL -> Color(0x3D4C1D95)
+        },
+        animationSpec = tween(420),
+        label = "auroraTertiary"
+    )
 
     Canvas(modifier = Modifier.fillMaxSize()) {
         val w = size.width
@@ -1181,11 +1304,11 @@ private fun DarkMovingTopAurora(isExpiredPass: Boolean, isGranted: Boolean) {
         )
         drawCircle(
             brush = Brush.radialGradient(
-                colors = listOf(midnightBlueGlow, midnightBlueGlow.copy(alpha = 0.14f), Color.Transparent),
+                colors = listOf(secondaryGlow, secondaryGlow.copy(alpha = 0.16f), Color.Transparent),
                 center = blueCenter,
-                radius = w * 0.78f * breathe
+                radius = w * 0.80f * breathe
             ),
-            radius = w * 0.78f * breathe,
+            radius = w * 0.80f * breathe,
             center = blueCenter
         )
 
@@ -1195,11 +1318,11 @@ private fun DarkMovingTopAurora(isExpiredPass: Boolean, isGranted: Boolean) {
         )
         drawCircle(
             brush = Brush.radialGradient(
-                colors = listOf(emeraldGlow, emeraldGlow.copy(alpha = 0.14f), Color.Transparent),
+                colors = listOf(primaryGlow, primaryGlow.copy(alpha = 0.16f), Color.Transparent),
                 center = greenCenter,
-                radius = w * 0.80f * breathe
+                radius = w * 0.82f * breathe
             ),
-            radius = w * 0.80f * breathe,
+            radius = w * 0.82f * breathe,
             center = greenCenter
         )
 
@@ -1209,11 +1332,11 @@ private fun DarkMovingTopAurora(isExpiredPass: Boolean, isGranted: Boolean) {
         )
         drawCircle(
             brush = Brush.radialGradient(
-                colors = listOf(darkPurpleGlow, Color.Transparent),
+                colors = listOf(tertiaryGlow, Color.Transparent),
                 center = purpleCenter,
-                radius = w * 0.74f
+                radius = w * 0.76f
             ),
-            radius = w * 0.74f,
+            radius = w * 0.76f,
             center = purpleCenter
         )
 
@@ -1224,17 +1347,32 @@ private fun DarkMovingTopAurora(isExpiredPass: Boolean, isGranted: Boolean) {
                     Color(0xCC07090B),
                     Color(0xFF07090B)
                 ),
-                startY = h * 0.18f,
-                endY = h * 0.52f
+                startY = h * 0.22f,
+                endY = h * 0.56f
             )
         )
     }
 }
 
 @Composable
-private fun MinimalDarkChatBubble(isUser: Boolean, text: String) {
+private fun MinimalDarkChatBubble(
+    isUser: Boolean,
+    text: String,
+    visualState: GatekeeperVisualState
+) {
     var appeared by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { appeared = true }
+
+    val aiBg = when (visualState) {
+        GatekeeperVisualState.DENIED_RED -> Color(0xFF1F1114)
+        GatekeeperVisualState.GRANTED_GREEN -> Color(0xFF101F19)
+        GatekeeperVisualState.NEUTRAL -> Color(0xFF15181C)
+    }
+    val aiBorder = when (visualState) {
+        GatekeeperVisualState.DENIED_RED -> Color(0x33EF4444)
+        GatekeeperVisualState.GRANTED_GREEN -> Color(0x3310B981)
+        GatekeeperVisualState.NEUTRAL -> Color(0x14FFFFFF)
+    }
 
     AnimatedVisibility(
         visible = appeared,
@@ -1252,12 +1390,10 @@ private fun MinimalDarkChatBubble(isUser: Boolean, text: String) {
                 modifier = Modifier
                     .widthIn(max = 315.dp)
                     .clip(shape)
-                    .background(
-                        if (isUser) Color(0xFF21402F) else Color(0xFF15181C)
-                    )
+                    .background(if (isUser) Color(0xFF21402F) else aiBg)
                     .border(
                         width = 1.dp,
-                        color = if (isUser) Color(0x2686EFAC) else Color(0x14FFFFFF),
+                        color = if (isUser) Color(0x2686EFAC) else aiBorder,
                         shape = shape
                     )
                     .padding(horizontal = 18.dp, vertical = 13.dp)
