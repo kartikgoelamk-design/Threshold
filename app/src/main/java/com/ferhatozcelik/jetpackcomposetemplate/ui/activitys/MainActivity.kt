@@ -239,6 +239,14 @@ private data class SceneryWorld(
     val normalizedPath: List<Pair<Float, Float>>
 )
 
+// Converts 16:10 full-screen tablet screenshot coordinates (sx, sy) directly into 16:9 image space
+private fun screenToImage16x9(sx: Float, sy: Float): Pair<Float, Float> {
+    val cropRatio = (16f / 9f) / (16f / 10f) // 1.11111f
+    val offsetX = (1f - cropRatio) / 2f      // -0.05555f
+    val nx = ((sx - offsetX) / cropRatio).coerceIn(0f, 1f)
+    return nx to sy
+}
+
 private val SCENERY_WORLDS = listOf(
     SceneryWorld(
         index = 0,
@@ -252,61 +260,54 @@ private val SCENERY_WORLDS = listOf(
             WorldMilestone(1850, "WEST RIDGE", 0.66f),
             WorldMilestone(2960, "PEAK 1", 1.0f)
         ),
-        // Exact dash-by-dash trace calibrated from 18598.jpg
+        // Measured directly in screen-space from 18598.jpg and converted via screenToImage16x9
         normalizedPath = listOf(
-            0.138f to 0.448f, // River Mouth 0 M
-            0.164f to 0.449f,
-            0.190f to 0.457f,
-            0.210f to 0.473f,
-            0.218f to 0.494f,
-            0.212f to 0.517f,
-            0.192f to 0.537f,
-            0.164f to 0.556f,
-            0.134f to 0.576f,
-            0.110f to 0.600f,
-            0.098f to 0.628f,
-            0.102f to 0.658f,
-            0.120f to 0.688f,
-            0.148f to 0.715f,
-            0.182f to 0.739f,
-            0.220f to 0.758f,
-            0.258f to 0.769f, // Lower Lake 340 M
-            0.296f to 0.766f,
-            0.334f to 0.756f,
-            0.364f to 0.742f,
-            0.372f to 0.722f,
-            0.354f to 0.702f,
-            0.350f to 0.682f,
-            0.372f to 0.672f,
-            0.402f to 0.678f,
-            0.432f to 0.696f,
-            0.464f to 0.704f,
-            0.496f to 0.694f,
-            0.524f to 0.672f,
-            0.542f to 0.642f,
-            0.544f to 0.612f,
-            0.532f to 0.586f,
-            0.525f to 0.562f, // West Ridge 1,850 M
-            0.538f to 0.538f,
-            0.562f to 0.518f,
-            0.592f to 0.504f,
-            0.624f to 0.492f,
-            0.650f to 0.472f,
-            0.662f to 0.444f,
-            0.665f to 0.415f,
-            0.675f to 0.398f,
-            0.704f to 0.398f,
-            0.734f to 0.388f,
-            0.756f to 0.368f,
-            0.768f to 0.340f,
-            0.766f to 0.310f,
-            0.754f to 0.282f,
-            0.748f to 0.256f,
-            0.758f to 0.228f,
-            0.774f to 0.198f,
-            0.788f to 0.168f,
-            0.796f to 0.142f,
-            0.800f to 0.124f  // Peak 1 2,960 M
+            screenToImage16x9(0.138f, 0.448f), // River Mouth 0 M dot
+            screenToImage16x9(0.168f, 0.452f),
+            screenToImage16x9(0.198f, 0.465f),
+            screenToImage16x9(0.214f, 0.486f),
+            screenToImage16x9(0.212f, 0.510f),
+            screenToImage16x9(0.192f, 0.532f),
+            screenToImage16x9(0.162f, 0.554f),
+            screenToImage16x9(0.130f, 0.578f),
+            screenToImage16x9(0.104f, 0.606f),
+            screenToImage16x9(0.095f, 0.638f),
+            screenToImage16x9(0.104f, 0.672f),
+            screenToImage16x9(0.128f, 0.704f),
+            screenToImage16x9(0.162f, 0.732f),
+            screenToImage16x9(0.205f, 0.754f),
+            screenToImage16x9(0.256f, 0.768f), // Lower Lake 340 M dot
+            screenToImage16x9(0.302f, 0.764f),
+            screenToImage16x9(0.344f, 0.752f),
+            screenToImage16x9(0.368f, 0.734f),
+            screenToImage16x9(0.354f, 0.712f),
+            screenToImage16x9(0.345f, 0.688f),
+            screenToImage16x9(0.362f, 0.672f),
+            screenToImage16x9(0.394f, 0.680f),
+            screenToImage16x9(0.426f, 0.702f),
+            screenToImage16x9(0.464f, 0.706f),
+            screenToImage16x9(0.502f, 0.692f),
+            screenToImage16x9(0.532f, 0.666f),
+            screenToImage16x9(0.544f, 0.634f),
+            screenToImage16x9(0.532f, 0.602f),
+            screenToImage16x9(0.525f, 0.568f), // West Ridge 1,850 M dot
+            screenToImage16x9(0.542f, 0.540f),
+            screenToImage16x9(0.574f, 0.520f),
+            screenToImage16x9(0.614f, 0.506f),
+            screenToImage16x9(0.648f, 0.484f),
+            screenToImage16x9(0.662f, 0.452f),
+            screenToImage16x9(0.666f, 0.418f),
+            screenToImage16x9(0.684f, 0.400f),
+            screenToImage16x9(0.718f, 0.396f),
+            screenToImage16x9(0.748f, 0.380f),
+            screenToImage16x9(0.766f, 0.352f),
+            screenToImage16x9(0.770f, 0.318f),
+            screenToImage16x9(0.756f, 0.286f),
+            screenToImage16x9(0.748f, 0.256f),
+            screenToImage16x9(0.762f, 0.222f),
+            screenToImage16x9(0.780f, 0.186f),
+            screenToImage16x9(0.793f, 0.152f),
+            screenToImage16x9(0.799f, 0.126f)  // Peak 1 2,960 M dot
         )
     ),
     SceneryWorld(
@@ -321,39 +322,34 @@ private val SCENERY_WORLDS = listOf(
             WorldMilestone(4480, "FROST PASS", 0.68f),
             WorldMilestone(5230, "PEAK 2", 1.0f)
         ),
-        // Exact trace calibrated from 18596.jpg including upper snowy switchbacks
+        // Measured directly in screen-space from 18596.jpg and converted via screenToImage16x9
         normalizedPath = listOf(
-            0.248f to 0.865f, // Cloudline Camp 2,960 M
-            0.296f to 0.860f,
-            0.346f to 0.850f,
-            0.396f to 0.836f,
-            0.444f to 0.816f,
-            0.486f to 0.790f,
-            0.514f to 0.762f,
-            0.516f to 0.734f,
-            0.494f to 0.706f,
-            0.468f to 0.680f,
-            0.450f to 0.654f,
-            0.448f to 0.630f, // Starlight Ledge 3,720 M
-            0.474f to 0.608f,
-            0.512f to 0.586f,
-            0.554f to 0.564f,
-            0.594f to 0.540f,
-            0.628f to 0.512f,
-            0.652f to 0.480f,
-            0.658f to 0.446f, // Frost Pass 4,480 M
-            0.634f to 0.422f,
-            0.610f to 0.402f,
-            0.636f to 0.378f,
-            0.662f to 0.352f,
-            0.640f to 0.326f,
-            0.622f to 0.302f,
-            0.638f to 0.276f,
-            0.648f to 0.252f,
-            0.634f to 0.226f,
-            0.628f to 0.200f,
-            0.635f to 0.178f,
-            0.639f to 0.165f  // Peak 2 5,230 M
+            screenToImage16x9(0.248f, 0.865f), // Cloudline Camp 2,960 M
+            screenToImage16x9(0.305f, 0.858f),
+            screenToImage16x9(0.365f, 0.844f),
+            screenToImage16x9(0.422f, 0.822f),
+            screenToImage16x9(0.474f, 0.792f),
+            screenToImage16x9(0.512f, 0.758f),
+            screenToImage16x9(0.514f, 0.728f),
+            screenToImage16x9(0.486f, 0.696f),
+            screenToImage16x9(0.456f, 0.664f),
+            screenToImage16x9(0.448f, 0.630f), // Starlight Ledge 3,720 M
+            screenToImage16x9(0.482f, 0.602f),
+            screenToImage16x9(0.530f, 0.576f),
+            screenToImage16x9(0.580f, 0.548f),
+            screenToImage16x9(0.624f, 0.516f),
+            screenToImage16x9(0.654f, 0.480f),
+            screenToImage16x9(0.658f, 0.446f), // Frost Pass 4,480 M
+            screenToImage16x9(0.628f, 0.418f),
+            screenToImage16x9(0.610f, 0.396f),
+            screenToImage16x9(0.642f, 0.370f),
+            screenToImage16x9(0.664f, 0.344f),
+            screenToImage16x9(0.638f, 0.316f),
+            screenToImage16x9(0.622f, 0.292f),
+            screenToImage16x9(0.646f, 0.264f),
+            screenToImage16x9(0.636f, 0.232f),
+            screenToImage16x9(0.628f, 0.198f),
+            screenToImage16x9(0.639f, 0.165f)  // Peak 2 5,230 M
         )
     ),
     SceneryWorld(
@@ -368,31 +364,30 @@ private val SCENERY_WORLDS = listOf(
             WorldMilestone(7140, "SKYWARD SPINE", 0.68f),
             WorldMilestone(8163, "SUMMIT", 1.0f)
         ),
-        // Exact white-dash trace calibrated from 18594.jpg
+        // Measured directly in screen-space from 18594.jpg and converted via screenToImage16x9
         normalizedPath = listOf(
-            0.296f to 0.845f, // Sunset Col 5,230 M
-            0.332f to 0.824f,
-            0.370f to 0.806f,
-            0.408f to 0.784f,
-            0.440f to 0.756f,
-            0.466f to 0.722f,
-            0.486f to 0.686f,
-            0.502f to 0.648f,
-            0.514f to 0.610f, // Amber Crest 6,180 M
-            0.522f to 0.574f,
-            0.538f to 0.544f,
-            0.572f to 0.532f,
-            0.608f to 0.518f,
-            0.640f to 0.494f,
-            0.664f to 0.462f,
-            0.678f to 0.428f,
-            0.682f to 0.394f, // Skyward Spine 7,140 M
-            0.692f to 0.358f,
-            0.704f to 0.320f,
-            0.716f to 0.280f,
-            0.726f to 0.240f,
-            0.732f to 0.200f,
-            0.735f to 0.160f  // Summit 8,163 M
+            screenToImage16x9(0.296f, 0.845f), // Sunset Col 5,230 M
+            screenToImage16x9(0.336f, 0.822f),
+            screenToImage16x9(0.378f, 0.802f),
+            screenToImage16x9(0.418f, 0.778f),
+            screenToImage16x9(0.452f, 0.748f),
+            screenToImage16x9(0.478f, 0.712f),
+            screenToImage16x9(0.496f, 0.674f),
+            screenToImage16x9(0.508f, 0.636f),
+            screenToImage16x9(0.516f, 0.602f), // Amber Crest 6,180 M
+            screenToImage16x9(0.526f, 0.566f),
+            screenToImage16x9(0.544f, 0.540f),
+            screenToImage16x9(0.582f, 0.528f),
+            screenToImage16x9(0.620f, 0.512f),
+            screenToImage16x9(0.652f, 0.484f),
+            screenToImage16x9(0.674f, 0.448f),
+            screenToImage16x9(0.682f, 0.412f), // Skyward Spine 7,140 M
+            screenToImage16x9(0.694f, 0.372f),
+            screenToImage16x9(0.708f, 0.328f),
+            screenToImage16x9(0.720f, 0.282f),
+            screenToImage16x9(0.729f, 0.236f),
+            screenToImage16x9(0.734f, 0.194f),
+            screenToImage16x9(0.735f, 0.160f)  // Summit 8,163 M
         )
     )
 )
@@ -1787,10 +1782,6 @@ private fun SceneryArtworkWithTrail(
     }
 }
 
-/**
- * Low-tension cubic spline (tension = 0.25) so dense dash waypoints stay pinned
- * to sharp switchbacks and hairpins without overshooting or rounding off corners.
- */
 private fun buildCentripetalCurve(
     waypoints: List<Offset>,
     subdivisionsPerSegment: Int = 8
@@ -1945,10 +1936,11 @@ private fun DrawScope.drawSeaToSummitAtmosphere(
         )
     }
 
+    val peakPt = screenToImage16x9(0.799f, 0.126f)
     drawCircle(
         color = Color(0x33FEF08A),
         radius = 18f * pulse,
-        center = Offset(offsetX + 0.800f * drawnW, offsetY + 0.124f * drawnH)
+        center = Offset(offsetX + peakPt.first * drawnW, offsetY + peakPt.second * drawnH)
     )
 }
 
