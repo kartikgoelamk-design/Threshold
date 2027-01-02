@@ -1,6 +1,8 @@
 package com.ferhatozcelik.jetpackcomposetemplate.ui.activitys
 
 import android.accessibilityservice.AccessibilityServiceInfo
+import android.appwidget.AppWidgetManager
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
@@ -9,6 +11,7 @@ import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.view.accessibility.AccessibilityManager
+import android.widget.RemoteViews
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.annotation.DrawableRes
@@ -26,6 +29,7 @@ import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -60,6 +64,8 @@ import com.ferhatozcelik.jetpackcomposetemplate.R
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -85,6 +91,61 @@ class MainActivity : ComponentActivity() {
         }
         setContent {
             ThresholdApp()
+        }
+    }
+}
+
+class ThresholdWidgetProvider : android.appwidget.AppWidgetProvider() {
+    override fun onUpdate(
+        context: Context,
+        appWidgetManager: AppWidgetManager,
+        appWidgetIds: IntArray
+    ) {
+        appWidgetIds.forEach { appWidgetId ->
+            updateSingleWidget(context, appWidgetManager, appWidgetId)
+        }
+    }
+
+    companion object {
+        fun refreshAll(context: Context) {
+            val mgr = AppWidgetManager.getInstance(context)
+            val ids = mgr.getAppWidgetIds(ComponentName(context, ThresholdWidgetProvider::class.java))
+            if (ids.isNotEmpty()) {
+                ids.forEach { id -> updateSingleWidget(context, mgr, id) }
+            }
+        }
+
+        private fun updateSingleWidget(
+            context: Context,
+            appWidgetManager: AppWidgetManager,
+            appWidgetId: Int
+        ) {
+            val theme = ScreenTimeVaultStore.getSelectedTheme(context) ?: SceneryTheme.MOUNTAIN
+            val savedMin = ScreenTimeVaultStore.getTimeSavedMinutes(context)
+            val stopped = ScreenTimeVaultStore.getTimesStopped(context)
+            val goalHours = ScreenTimeVaultStore.getDailyGoalHours(context)
+            val pct = ((savedMin / (goalHours * 60f)) * 100f).toInt().coerceIn(0, 100)
+
+            val views = RemoteViews(context.packageName, R.layout.widget_threshold_sanctuary).apply {
+                setImageViewResource(R.id.widget_scenery_thumb, theme.drawableRes)
+                setTextViewText(
+                    R.id.widget_theme_label,
+                    "${theme.title.uppercase(Locale.US)} • ${goalHours}H GOAL • $pct%"
+                )
+                setTextViewText(R.id.widget_saved_text, "${formatSavedTime(savedMin)} saved")
+                setTextViewText(R.id.widget_stopped_text, "$stopped times stopped")
+                setProgressBar(R.id.widget_progress_bar, 100, pct, false)
+            }
+
+            val launchIntent = Intent(context, MainActivity::class.java)
+            val pending = android.app.PendingIntent.getActivity(
+                context,
+                0,
+                launchIntent,
+                android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE
+            )
+            views.setOnClickPendingIntent(R.id.widget_root, pending)
+            appWidgetManager.updateAppWidget(appWidgetId, views)
         }
     }
 }
@@ -186,12 +247,61 @@ enum class SceneryTheme(
         tagline = "Deep stillness & grounded momentum",
         drawableRes = R.drawable.scenery_forest,
         accent = Color(0xFF4ADE80)
+    ),
+    AURORA(
+        id = "aurora",
+        title = "Aurora Fjord",
+        tagline = "Midnight reflections & emerald skies",
+        drawableRes = R.drawable.scenery_aurora,
+        accent = Color(0xFF34D399)
+    ),
+    DUNES(
+        id = "dunes",
+        title = "Desert Dunes",
+        tagline = "Amber ridges beneath starlit twilight",
+        drawableRes = R.drawable.scenery_dunes,
+        accent = Color(0xFFF59E0B)
+    ),
+    SAKURA(
+        id = "sakura",
+        title = "Cherry Temple",
+        tagline = "Lantern stillness & blossom drift",
+        drawableRes = R.drawable.scenery_sakura,
+        accent = Color(0xFFF472B6)
+    ),
+    CANYON(
+        id = "canyon",
+        title = "Bio Canyon",
+        tagline = "Glowing currents through red rock",
+        drawableRes = R.drawable.scenery_canyon,
+        accent = Color(0xFF22D3EE)
+    ),
+    BAMBOO(
+        id = "bamboo",
+        title = "Bamboo Grove",
+        tagline = "Tall jade stalks in morning mist",
+        drawableRes = R.drawable.scenery_bamboo,
+        accent = Color(0xFFA3E635)
+    ),
+    VOLCANIC(
+        id = "volcanic",
+        title = "Volcanic Coast",
+        tagline = "Basalt stacks & fierce restraint",
+        drawableRes = R.drawable.scenery_volcanic,
+        accent = Color(0xFFFB923C)
     );
 
     companion object {
         fun fromId(id: String?): SceneryTheme? = entries.find { it.id == id }
     }
 }
+
+data class DailyScenerySnapshot(
+    val dateKey: String,
+    val themeId: String,
+    val percent: Int,
+    val savedMinutes: Int
+)
 
 object ScreenTimeVaultStore {
     private const val PREFS = "threshold_prefs"
@@ -207,6 +317,7 @@ object ScreenTimeVaultStore {
     private const val KEY_ALL_TIME_STOPPED = "all_time_stopped_count"
     private const val KEY_STREAK_DAYS = "focus_streak_days"
     private const val KEY_LAST_ACTIVE_DAY = "focus_last_active_day"
+    private const val KEY_GALLERY_JSON = "seven_day_scenery_gallery"
 
     private fun todayKey(): String =
         SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
@@ -220,8 +331,13 @@ object ScreenTimeVaultStore {
         val prefs = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val today = todayKey()
         val storedDay = prefs.getString(KEY_TODAY_DATE, null)
-        if (storedDay != today) {
+        if (storedDay != null && storedDay != today) {
             val prevSaved = prefs.getInt(KEY_TODAY_SAVED_MIN, 0)
+            val prevTheme = prefs.getString(KEY_SCENERY_ID, SceneryTheme.MOUNTAIN.id) ?: SceneryTheme.MOUNTAIN.id
+            val goalHours = prefs.getInt(KEY_GOAL_HOURS, 3)
+            val pct = ((prevSaved / (goalHours * 60f)) * 100f).toInt().coerceIn(0, 100)
+            saveSnapshotInternal(ctx, storedDay, prevTheme, pct, prevSaved)
+
             val prevAllSaved = prefs.getInt(KEY_ALL_TIME_SAVED_MIN, 0)
             val prevStopped = prefs.getInt(KEY_TODAY_STOPPED, 0)
             val prevAllStopped = prefs.getInt(KEY_ALL_TIME_STOPPED, 0)
@@ -234,6 +350,58 @@ object ScreenTimeVaultStore {
                 .putInt(KEY_ALL_TIME_SAVED_MIN, maxOf(prevAllSaved, prevSaved))
                 .putInt(KEY_ALL_TIME_STOPPED, maxOf(prevAllStopped, prevStopped))
                 .apply()
+        } else if (storedDay == null) {
+            prefs.edit().putString(KEY_TODAY_DATE, today).apply()
+        }
+    }
+
+    private fun saveSnapshotInternal(
+        ctx: Context,
+        dateKey: String,
+        themeId: String,
+        percent: Int,
+        savedMinutes: Int
+    ) {
+        val prefs = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val existing = getSevenDayGallery(ctx).filterNot { it.dateKey == dateKey }.toMutableList()
+        existing.add(0, DailyScenerySnapshot(dateKey, themeId, percent, savedMinutes))
+        val arr = JSONArray()
+        existing.take(7).forEach { item ->
+            arr.put(JSONObject().apply {
+                put("date", item.dateKey)
+                put("theme", item.themeId)
+                put("pct", item.percent)
+                put("saved", item.savedMinutes)
+            })
+        }
+        prefs.edit().putString(KEY_GALLERY_JSON, arr.toString()).apply()
+    }
+
+    fun recordTodaySnapshot(ctx: Context) {
+        ensureCurrentDay(ctx)
+        val themeId = (getSelectedTheme(ctx) ?: SceneryTheme.MOUNTAIN).id
+        val savedMin = getTimeSavedMinutes(ctx)
+        val goalHours = getDailyGoalHours(ctx)
+        val pct = ((savedMin / (goalHours * 60f)) * 100f).toInt().coerceIn(0, 100)
+        saveSnapshotInternal(ctx, todayKey(), themeId, pct, savedMin)
+    }
+
+    fun getSevenDayGallery(ctx: Context): List<DailyScenerySnapshot> {
+        val raw = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_GALLERY_JSON, null)
+            ?: return emptyList()
+        return try {
+            val arr = JSONArray(raw)
+            (0 until arr.length()).mapNotNull { i ->
+                val obj = arr.optJSONObject(i) ?: return@mapNotNull null
+                DailyScenerySnapshot(
+                    dateKey = obj.optString("date"),
+                    themeId = obj.optString("theme", SceneryTheme.MOUNTAIN.id),
+                    percent = obj.optInt("pct", 0),
+                    savedMinutes = obj.optInt("saved", 0)
+                )
+            }
+        } catch (_: Exception) {
+            emptyList()
         }
     }
 
@@ -263,6 +431,8 @@ object ScreenTimeVaultStore {
         ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
             .putString(KEY_SCENERY_ID, theme.id)
             .apply()
+        recordTodaySnapshot(ctx)
+        ThresholdWidgetProvider.refreshAll(ctx)
     }
 
     fun getDailyGoalHours(ctx: Context): Int =
@@ -272,6 +442,8 @@ object ScreenTimeVaultStore {
         ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
             .putInt(KEY_GOAL_HOURS, hours.coerceIn(1, 12))
             .apply()
+        recordTodaySnapshot(ctx)
+        ThresholdWidgetProvider.refreshAll(ctx)
     }
 
     fun getTimeSavedMinutes(ctx: Context): Int {
@@ -300,6 +472,8 @@ object ScreenTimeVaultStore {
             .putInt(KEY_ALL_TIME_SAVED_MIN, updatedAll)
             .apply()
         if (minutes > 0) recordStreakActivity(ctx)
+        recordTodaySnapshot(ctx)
+        ThresholdWidgetProvider.refreshAll(ctx)
         return updatedToday
     }
 
@@ -318,6 +492,7 @@ object ScreenTimeVaultStore {
             .putInt(KEY_ALL_TIME_STOPPED, updatedAll)
             .apply()
         recordStreakActivity(ctx)
+        ThresholdWidgetProvider.refreshAll(ctx)
         return updatedToday
     }
 
@@ -356,6 +531,7 @@ object ScreenTimeVaultStore {
             .putInt(KEY_STREAK_DAYS, 0)
             .remove(KEY_LAST_ACTIVE_DAY)
             .apply()
+        ThresholdWidgetProvider.refreshAll(ctx)
     }
 }
 
@@ -414,8 +590,8 @@ private fun ThresholdApp() {
     var allTimeSavedMinutes by remember { mutableIntStateOf(ScreenTimeVaultStore.getAllTimeSavedMinutes(ctx)) }
     var allTimeStopped by remember { mutableIntStateOf(ScreenTimeVaultStore.getAllTimeStopped(ctx)) }
     var streakDays by remember { mutableIntStateOf(ScreenTimeVaultStore.getStreakDays(ctx)) }
+    var gallery by remember { mutableStateOf(ScreenTimeVaultStore.getSevenDayGallery(ctx)) }
 
-    // Tracks the starting point for celebratory cascade animation when new minutes are earned
     var cascadeFromMinutes by remember {
         mutableIntStateOf(ScreenTimeVaultStore.getLastAnimatedMinutes(ctx))
     }
@@ -430,7 +606,6 @@ private fun ThresholdApp() {
 
     val quotePool = remember(goalText) { buildQuotePool(goalText) }
     var quoteIndex by remember { mutableIntStateOf((quotePool.indices).random()) }
-
     var isFullBleedHeld by remember { mutableStateOf(false) }
 
     DisposableEffect(lifecycleOwner) {
@@ -449,6 +624,8 @@ private fun ThresholdApp() {
                 allTimeStopped = ScreenTimeVaultStore.getAllTimeStopped(ctx)
                 streakDays = ScreenTimeVaultStore.getStreakDays(ctx)
                 dailyGoalHours = ScreenTimeVaultStore.getDailyGoalHours(ctx)
+                ScreenTimeVaultStore.recordTodaySnapshot(ctx)
+                gallery = ScreenTimeVaultStore.getSevenDayGallery(ctx)
                 quoteIndex = (quotePool.indices).random()
 
                 if (latestSaved > prevSeen) {
@@ -485,9 +662,7 @@ private fun ThresholdApp() {
     ) {
         AnimatedContent(
             targetState = chosenTheme,
-            transitionSpec = {
-                fadeIn(tween(340)) togetherWith fadeOut(tween(240))
-            },
+            transitionSpec = { fadeIn(tween(340)) togetherWith fadeOut(tween(240)) },
             label = "onboardingOrMain"
         ) { activeTheme ->
             if (activeTheme == null) {
@@ -495,6 +670,7 @@ private fun ThresholdApp() {
                     onSelectTheme = { picked ->
                         ScreenTimeVaultStore.setSelectedTheme(ctx, picked)
                         chosenTheme = picked
+                        gallery = ScreenTimeVaultStore.getSevenDayGallery(ctx)
                     }
                 )
             } else {
@@ -572,6 +748,7 @@ private fun ThresholdApp() {
                                     val nextGoal = if (dailyGoalHours == 3) 6 else 3
                                     dailyGoalHours = nextGoal
                                     ScreenTimeVaultStore.setDailyGoalHours(ctx, nextGoal)
+                                    gallery = ScreenTimeVaultStore.getSevenDayGallery(ctx)
                                     haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 }
                             )
@@ -589,14 +766,17 @@ private fun ThresholdApp() {
 
                             2 -> SettingsAndSceneryTab(
                                 currentTheme = activeTheme,
+                                gallery = gallery,
                                 onSelectTheme = { updated ->
                                     ScreenTimeVaultStore.setSelectedTheme(ctx, updated)
                                     chosenTheme = updated
+                                    gallery = ScreenTimeVaultStore.getSevenDayGallery(ctx)
                                 },
                                 dailyGoalHours = dailyGoalHours,
                                 onSelectGoalHours = { hrs ->
                                     dailyGoalHours = hrs
                                     ScreenTimeVaultStore.setDailyGoalHours(ctx, hrs)
+                                    gallery = ScreenTimeVaultStore.getSevenDayGallery(ctx)
                                 },
                                 apiKey = apiKey,
                                 onApiKeyChange = { apiKey = it; savedBanner = false },
@@ -652,10 +832,10 @@ private fun PersonalityOnboardingScreen(
             .fillMaxSize()
             .statusBarsPadding()
             .navigationBarsPadding()
-            .padding(horizontal = 22.dp, vertical = 20.dp),
-        verticalArrangement = Arrangement.SpaceBetween
+            .padding(horizontal = 22.dp, vertical = 18.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Column(modifier = Modifier.padding(top = 12.dp)) {
+        Column(modifier = Modifier.padding(top = 6.dp)) {
             Text(
                 text = "WELCOME TO THRESHOLD",
                 color = Color(0xFF7D858E),
@@ -663,34 +843,37 @@ private fun PersonalityOnboardingScreen(
                 fontWeight = FontWeight.Bold,
                 letterSpacing = 2.sp
             )
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(6.dp))
             Text(
                 text = "What type of\nperson are you?",
                 color = Color.White,
-                fontSize = 34.sp,
+                fontSize = 32.sp,
                 fontFamily = FontFamily.Serif,
-                lineHeight = 40.sp
+                lineHeight = 38.sp
             )
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(4.dp))
             Text(
-                text = "Every minute you resist an urge lights up your world from the ground up. You can change this anytime in Settings.",
+                text = "Pick any of the 9 dotted worlds. You can switch anytime in Settings.",
                 color = Color(0xFF8C949E),
-                fontSize = 14.sp,
-                lineHeight = 20.sp
+                fontSize = 13.sp
             )
         }
 
-        Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            SceneryTheme.entries.forEach { theme ->
-                val sampledBitmap = rememberSampledSceneryBitmap(theme.drawableRes, maxDimension = 720)
+        LazyColumn(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+            contentPadding = PaddingValues(bottom = 12.dp)
+        ) {
+            items(SceneryTheme.entries, key = { it.id }) { theme ->
+                val sampledBitmap = rememberSampledSceneryBitmap(theme.drawableRes, maxDimension = 640)
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(148.dp)
+                        .height(112.dp)
                         .iosBounceClick { onSelectTheme(theme) }
-                        .clip(RoundedCornerShape(24.dp))
+                        .clip(RoundedCornerShape(20.dp))
                         .background(Color(0xFF0E1115))
-                        .border(1.dp, Color(0x2BFFFFFF), RoundedCornerShape(24.dp))
+                        .border(1.dp, Color(0x2BFFFFFF), RoundedCornerShape(20.dp))
                 ) {
                     if (sampledBitmap != null) {
                         Image(
@@ -708,7 +891,7 @@ private fun PersonalityOnboardingScreen(
                                 Brush.horizontalGradient(
                                     colors = listOf(
                                         Color(0xE607090B),
-                                        Color(0x8007090B),
+                                        Color(0x8807090B),
                                         Color.Transparent
                                     )
                                 )
@@ -718,7 +901,7 @@ private fun PersonalityOnboardingScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxSize()
-                            .padding(20.dp),
+                            .padding(horizontal = 18.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
@@ -726,39 +909,29 @@ private fun PersonalityOnboardingScreen(
                             Text(
                                 text = theme.title,
                                 color = Color.White,
-                                fontSize = 24.sp,
-                                fontFamily = FontFamily.Serif,
-                                fontWeight = FontWeight.Normal
+                                fontSize = 20.sp,
+                                fontFamily = FontFamily.Serif
                             )
-                            Spacer(Modifier.height(4.dp))
                             Text(
                                 text = theme.tagline,
                                 color = Color(0xFFCBD5E1),
-                                fontSize = 13.sp
+                                fontSize = 12.sp
                             )
                         }
-
                         Box(
                             modifier = Modifier
-                                .size(38.dp)
+                                .size(34.dp)
                                 .clip(CircleShape)
                                 .background(Color(0xCC15181C))
-                                .border(1.dp, theme.accent.copy(alpha = 0.6f), CircleShape),
+                                .border(1.dp, theme.accent.copy(alpha = 0.65f), CircleShape),
                             contentAlignment = Alignment.Center
                         ) {
-                            Text(
-                                text = "→",
-                                color = Color.White,
-                                fontSize = 16.sp,
-                                fontWeight = FontWeight.Bold
-                            )
+                            Text("→", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
                         }
                     }
                 }
             }
         }
-
-        Spacer(Modifier.height(4.dp))
     }
 }
 
@@ -820,7 +993,6 @@ private fun DottedSceneryHomeScreen(
     val haptics = LocalHapticFeedback.current
     val goalMinutes = (dailyGoalHours * 60f).coerceAtLeast(1f)
 
-    // Celebratory cascade: start at cascadeFromMinutes and ripple smoothly up to timeSavedMinutes
     var activeDisplayMinutes by remember(cascadeFromMinutes, timeSavedMinutes) {
         mutableIntStateOf(
             if (timeSavedMinutes > cascadeFromMinutes) cascadeFromMinutes else timeSavedMinutes
@@ -846,7 +1018,6 @@ private fun DottedSceneryHomeScreen(
         label = "dotRevealFraction"
     )
 
-    // Live ambient animations: gentle wave contour + shimmer + faint unlit dot twinkle
     val infinite = rememberInfiniteTransition(label = "sceneryAmbient")
     val wavePhase by infinite.animateFloat(
         initialValue = 0f,
@@ -872,7 +1043,6 @@ private fun DottedSceneryHomeScreen(
     val grayMatrix = remember { ColorMatrix().apply { setToSaturation(0f) } }
     val sampledBitmap = rememberSampledSceneryBitmap(theme.drawableRes, maxDimension = 1024)
 
-    // Preserve exact 3:4 full aspect ratio of the uploaded dot images
     val exactAspectRatio = remember(sampledBitmap) {
         if (sampledBitmap != null && sampledBitmap.height > 0) {
             sampledBitmap.width.toFloat() / sampledBitmap.height.toFloat()
@@ -888,7 +1058,6 @@ private fun DottedSceneryHomeScreen(
         verticalArrangement = Arrangement.SpaceBetween,
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        // Top 3/5 (60%) portion — or full height while press-and-holding
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxWidth()
@@ -897,13 +1066,9 @@ private fun DottedSceneryHomeScreen(
         ) {
             val containerRatio = if (maxHeight.value > 0f) maxWidth.value / maxHeight.value else 1f
             val frameModifier = if (containerRatio > exactAspectRatio) {
-                Modifier
-                    .fillMaxHeight()
-                    .aspectRatio(exactAspectRatio)
+                Modifier.fillMaxHeight().aspectRatio(exactAspectRatio)
             } else {
-                Modifier
-                    .fillMaxWidth()
-                    .aspectRatio(exactAspectRatio)
+                Modifier.fillMaxWidth().aspectRatio(exactAspectRatio)
             }
 
             Box(
@@ -918,11 +1083,8 @@ private fun DottedSceneryHomeScreen(
                     .pointerInput(Unit) {
                         awaitEachGesture {
                             awaitFirstDown(requireUnconsumed = false)
-                            val up = withTimeoutOrNull(260L) {
-                                waitForUpOrCancellation()
-                            }
+                            val up = withTimeoutOrNull(260L) { waitForUpOrCancellation() }
                             if (up == null) {
-                                // Long-press engaged: expand to unobstructed full-bleed mode
                                 onFullBleedHoldChange(true)
                                 waitForUpOrCancellation()
                                 onFullBleedHoldChange(false)
@@ -931,7 +1093,6 @@ private fun DottedSceneryHomeScreen(
                     }
             ) {
                 if (sampledBitmap != null) {
-                    // Unlit upper layer: subtle monochrome circular dots
                     Image(
                         bitmap = sampledBitmap,
                         contentDescription = null,
@@ -941,7 +1102,6 @@ private fun DottedSceneryHomeScreen(
                         modifier = Modifier.fillMaxSize()
                     )
 
-                    // Lit lower layer: clipped with an organic wave contour rising from bottom
                     Image(
                         bitmap = sampledBitmap,
                         contentDescription = theme.title,
@@ -964,12 +1124,10 @@ private fun DottedSceneryHomeScreen(
                     )
                 }
 
-                // Glowing organic wave crest line + faint starlight dots in unlit sky
                 Canvas(modifier = Modifier.fillMaxSize()) {
                     val w = size.width
                     val h = size.height
 
-                    // Subtle twinkling unlit dots above the waterline
                     val maxUnlitY = h * (1f - animatedFraction) - 18.dp.toPx()
                     if (maxUnlitY > 24.dp.toPx()) {
                         val stars = listOf(
@@ -990,7 +1148,6 @@ private fun DottedSceneryHomeScreen(
                         }
                     }
 
-                    // Organic glowing crest line along the wave boundary
                     if (animatedFraction in 0.01f..0.99f) {
                         val baseY = h * (1f - animatedFraction)
                         val amp = 7.dp.toPx()
@@ -1023,7 +1180,6 @@ private fun DottedSceneryHomeScreen(
             }
         }
 
-        // Bottom 2/5 (40%) portion: Tap-to-Cycle Quote + Tap-to-Flip Stats Card
         AnimatedVisibility(
             visible = !isFullBleedHeld,
             enter = fadeIn(tween(240)) + expandVertically(),
@@ -1037,7 +1193,6 @@ private fun DottedSceneryHomeScreen(
                 verticalArrangement = Arrangement.SpaceBetween,
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                // Tap-to-cycle motivational quote
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1067,7 +1222,6 @@ private fun DottedSceneryHomeScreen(
                     }
                 }
 
-                // Tap-to-Flip Stats Card: Today <-> All-Time + Streak
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1097,71 +1251,26 @@ private fun DottedSceneryHomeScreen(
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
                                 Column {
-                                    Text(
-                                        text = "TIMES STOPPED",
-                                        color = Color(0xFF7D858E),
-                                        fontSize = 10.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        letterSpacing = 1.4.sp
-                                    )
+                                    Text("TIMES STOPPED", color = Color(0xFF7D858E), fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.4.sp)
                                     Spacer(Modifier.height(4.dp))
-                                    Text(
-                                        text = "$timesStopped",
-                                        color = Color.White,
-                                        fontSize = 26.sp,
-                                        fontFamily = FontFamily.Serif
-                                    )
+                                    Text("$timesStopped", color = Color.White, fontSize = 26.sp, fontFamily = FontFamily.Serif)
                                 }
-
-                                Box(
-                                    modifier = Modifier
-                                        .width(1.dp)
-                                        .height(38.dp)
-                                        .background(Color(0x1FFFFFFF))
-                                )
-
+                                Box(Modifier.width(1.dp).height(38.dp).background(Color(0x1FFFFFFF)))
                                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                    Text(
-                                        text = "TIME SAVED",
-                                        color = Color(0xFF7D858E),
-                                        fontSize = 10.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        letterSpacing = 1.4.sp
-                                    )
+                                    Text("TIME SAVED", color = Color(0xFF7D858E), fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.4.sp)
                                     Spacer(Modifier.height(4.dp))
-                                    Text(
-                                        text = formatSavedTime(timeSavedMinutes),
-                                        color = theme.accent,
-                                        fontSize = 26.sp,
-                                        fontFamily = FontFamily.Serif
-                                    )
+                                    Text(formatSavedTime(timeSavedMinutes), color = theme.accent, fontSize = 26.sp, fontFamily = FontFamily.Serif)
                                 }
-
                                 Box(
                                     modifier = Modifier
                                         .iosBounceClick { onToggleGoalHours() }
-                                        .darkGlassCard(
-                                            shape = RoundedCornerShape(12.dp),
-                                            tint = Color(0xFF171B20),
-                                            borderColor = Color(0x2BFFFFFF)
-                                        )
+                                        .darkGlassCard(RoundedCornerShape(12.dp), Color(0xFF171B20), Color(0x2BFFFFFF))
                                         .padding(horizontal = 12.dp, vertical = 9.dp),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                        Text(
-                                            text = "GOAL",
-                                            color = Color(0xFF7D858E),
-                                            fontSize = 9.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            letterSpacing = 1.sp
-                                        )
-                                        Text(
-                                            text = "${dailyGoalHours}h",
-                                            color = Color.White,
-                                            fontSize = 14.sp,
-                                            fontWeight = FontWeight.SemiBold
-                                        )
+                                        Text("GOAL", color = Color(0xFF7D858E), fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+                                        Text("${dailyGoalHours}h", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                                     }
                                 }
                             }
@@ -1172,70 +1281,25 @@ private fun DottedSceneryHomeScreen(
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
                                 Column {
-                                    Text(
-                                        text = "ALL-TIME SAVED",
-                                        color = Color(0xFF7D858E),
-                                        fontSize = 10.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        letterSpacing = 1.4.sp
-                                    )
+                                    Text("ALL-TIME SAVED", color = Color(0xFF7D858E), fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.4.sp)
                                     Spacer(Modifier.height(4.dp))
-                                    Text(
-                                        text = formatSavedTime(allTimeSavedMinutes),
-                                        color = theme.accent,
-                                        fontSize = 26.sp,
-                                        fontFamily = FontFamily.Serif
-                                    )
+                                    Text(formatSavedTime(allTimeSavedMinutes), color = theme.accent, fontSize = 26.sp, fontFamily = FontFamily.Serif)
                                 }
-
-                                Box(
-                                    modifier = Modifier
-                                        .width(1.dp)
-                                        .height(38.dp)
-                                        .background(Color(0x1FFFFFFF))
-                                )
-
+                                Box(Modifier.width(1.dp).height(38.dp).background(Color(0x1FFFFFFF)))
                                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                    Text(
-                                        text = "TOTAL STOPPED",
-                                        color = Color(0xFF7D858E),
-                                        fontSize = 10.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        letterSpacing = 1.4.sp
-                                    )
+                                    Text("TOTAL STOPPED", color = Color(0xFF7D858E), fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.4.sp)
                                     Spacer(Modifier.height(4.dp))
-                                    Text(
-                                        text = "$allTimeStopped",
-                                        color = Color.White,
-                                        fontSize = 26.sp,
-                                        fontFamily = FontFamily.Serif
-                                    )
+                                    Text("$allTimeStopped", color = Color.White, fontSize = 26.sp, fontFamily = FontFamily.Serif)
                                 }
-
                                 Box(
                                     modifier = Modifier
-                                        .darkGlassCard(
-                                            shape = RoundedCornerShape(12.dp),
-                                            tint = Color(0xFF171B20),
-                                            borderColor = theme.accent.copy(alpha = 0.45f)
-                                        )
+                                        .darkGlassCard(RoundedCornerShape(12.dp), Color(0xFF171B20), theme.accent.copy(alpha = 0.45f))
                                         .padding(horizontal = 12.dp, vertical = 9.dp),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                        Text(
-                                            text = "STREAK",
-                                            color = Color(0xFF7D858E),
-                                            fontSize = 9.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            letterSpacing = 1.sp
-                                        )
-                                        Text(
-                                            text = "${streakDays}d",
-                                            color = Color.White,
-                                            fontSize = 14.sp,
-                                            fontWeight = FontWeight.SemiBold
-                                        )
+                                        Text("STREAK", color = Color(0xFF7D858E), fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+                                        Text("${streakDays}d", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                                     }
                                 }
                             }
@@ -1248,21 +1312,14 @@ private fun DottedSceneryHomeScreen(
 }
 
 @Composable
-private fun MinimalBottomNavBar(
-    selectedIndex: Int,
-    onSelect: (Int) -> Unit
-) {
+private fun MinimalBottomNavBar(selectedIndex: Int, onSelect: (Int) -> Unit) {
     val tabs = listOf("Sanctuary", "Blocked Apps", "Settings")
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .navigationBarsPadding()
             .padding(horizontal = 18.dp, vertical = 10.dp)
-            .darkGlassCard(
-                shape = RoundedCornerShape(999.dp),
-                tint = Color(0xFF0E1115),
-                borderColor = Color(0x1FFFFFFF)
-            )
+            .darkGlassCard(RoundedCornerShape(999.dp), Color(0xFF0E1115), Color(0x1FFFFFFF))
             .padding(4.dp),
         horizontalArrangement = Arrangement.spacedBy(4.dp)
     ) {
@@ -1273,10 +1330,7 @@ private fun MinimalBottomNavBar(
                     .weight(1f)
                     .clip(RoundedCornerShape(999.dp))
                     .background(if (active) Color(0xFF1C2127) else Color.Transparent)
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null
-                    ) { onSelect(idx) }
+                    .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { onSelect(idx) }
                     .padding(vertical = 10.dp),
                 contentAlignment = Alignment.Center
             ) {
@@ -1305,21 +1359,14 @@ private fun BlockedAppsTab(
         else apps.filter { it.label.contains(searchQuery, ignoreCase = true) }
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .imePadding()
-            .padding(horizontal = 18.dp)
-    ) {
+    Column(modifier = Modifier.fillMaxSize().imePadding().padding(horizontal = 18.dp)) {
         OutlinedTextField(
             value = searchQuery,
             onValueChange = onSearchChange,
             placeholder = { Text("Search apps to guard...", color = Color(0xFF6B727B)) },
             singleLine = true,
             shape = RoundedCornerShape(16.dp),
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(vertical = 8.dp),
+            modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
             colors = OutlinedTextFieldDefaults.colors(
                 focusedTextColor = Color.White,
                 unfocusedTextColor = Color.White,
@@ -1339,9 +1386,7 @@ private fun BlockedAppsTab(
                 val isBlocked = blockedPackages.contains(app.packageName)
                 val iconBitmap = remember(app.packageName) {
                     try {
-                        ctx.packageManager.getApplicationIcon(app.packageName)
-                            .toBitmap(72, 72)
-                            .asImageBitmap()
+                        ctx.packageManager.getApplicationIcon(app.packageName).toBitmap(72, 72).asImageBitmap()
                     } catch (_: Exception) {
                         null
                     }
@@ -1364,31 +1409,17 @@ private fun BlockedAppsTab(
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         if (iconBitmap != null) {
-                            Image(
-                                bitmap = iconBitmap,
-                                contentDescription = app.label,
-                                modifier = Modifier
-                                    .size(38.dp)
-                                    .clip(RoundedCornerShape(10.dp))
-                            )
+                            Image(bitmap = iconBitmap, contentDescription = app.label, modifier = Modifier.size(38.dp).clip(RoundedCornerShape(10.dp)))
                         }
                         Column(modifier = Modifier.weight(1f)) {
+                            Text(app.label, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                             Text(
-                                text = app.label,
-                                color = Color.White,
-                                fontSize = 15.sp,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                            Text(
-                                text = if (isBlocked) "Guarded by Threshold" else "Unrestricted",
+                                if (isBlocked) "Guarded by Threshold" else "Unrestricted",
                                 color = if (isBlocked) Color(0xFF86EFAC) else Color(0xFF6B727B),
                                 fontSize = 12.sp
                             )
                         }
-                        Switch(
-                            checked = isBlocked,
-                            onCheckedChange = { onTogglePackage(app.packageName) }
-                        )
+                        Switch(checked = isBlocked, onCheckedChange = { onTogglePackage(app.packageName) })
                     }
                 }
             }
@@ -1399,6 +1430,7 @@ private fun BlockedAppsTab(
 @Composable
 private fun SettingsAndSceneryTab(
     currentTheme: SceneryTheme,
+    gallery: List<DailyScenerySnapshot>,
     onSelectTheme: (SceneryTheme) -> Unit,
     dailyGoalHours: Int,
     onSelectGoalHours: (Int) -> Unit,
@@ -1414,69 +1446,46 @@ private fun SettingsAndSceneryTab(
     onResetStats: () -> Unit
 ) {
     LazyColumn(
-        modifier = Modifier
-            .fillMaxSize()
-            .imePadding()
-            .padding(horizontal = 18.dp),
+        modifier = Modifier.fillMaxSize().imePadding().padding(horizontal = 18.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
         contentPadding = PaddingValues(top = 8.dp, bottom = 24.dp)
     ) {
         item {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .darkGlassCard(shape = RoundedCornerShape(22.dp))
-                    .padding(18.dp)
-            ) {
+            Box(modifier = Modifier.fillMaxWidth().darkGlassCard(RoundedCornerShape(22.dp)).padding(18.dp)) {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text(
-                        text = "SCENERY WORLD",
-                        color = Color(0xFF8C949E),
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 1.4.sp
-                    )
+                    Text("SCENERY WORLD (9 WORLDS)", color = Color(0xFF8C949E), fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.4.sp)
 
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        SceneryTheme.entries.forEach { theme ->
-                            val selected = theme == currentTheme
-                            Box(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .iosBounceClick { onSelectTheme(theme) }
-                                    .darkGlassCard(
-                                        shape = RoundedCornerShape(14.dp),
-                                        tint = if (selected) Color(0xFF1B232B) else Color(0xFF0A0D10),
-                                        borderColor = if (selected) theme.accent else Color(0x1FFFFFFF)
+                    SceneryTheme.entries.chunked(3).forEach { rowThemes ->
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            rowThemes.forEach { theme ->
+                                val selected = theme == currentTheme
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .iosBounceClick { onSelectTheme(theme) }
+                                        .darkGlassCard(
+                                            shape = RoundedCornerShape(14.dp),
+                                            tint = if (selected) Color(0xFF1B232B) else Color(0xFF0A0D10),
+                                            borderColor = if (selected) theme.accent else Color(0x1FFFFFFF)
+                                        )
+                                        .padding(vertical = 10.dp, horizontal = 6.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = theme.title,
+                                        color = if (selected) Color.White else Color(0xFF7D858E),
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1
                                     )
-                                    .padding(vertical = 12.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = theme.title,
-                                    color = if (selected) Color.White else Color(0xFF7D858E),
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.SemiBold
-                                )
+                                }
                             }
                         }
                     }
 
-                    Text(
-                        text = "DAILY TIME-SAVED GOAL",
-                        color = Color(0xFF8C949E),
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 1.4.sp
-                    )
+                    Text("DAILY TIME-SAVED GOAL", color = Color(0xFF8C949E), fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.4.sp)
 
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         listOf(3, 6).forEach { hrs ->
                             val active = dailyGoalHours == hrs
                             Box(
@@ -1491,12 +1500,53 @@ private fun SettingsAndSceneryTab(
                                     .padding(vertical = 11.dp),
                                 contentAlignment = Alignment.Center
                             ) {
-                                Text(
-                                    text = "$hrs Hours / Day",
-                                    color = if (active) Color.White else Color(0xFF7D858E),
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.SemiBold
-                                )
+                                Text("$hrs Hours / Day", color = if (active) Color.White else Color(0xFF7D858E), fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 7-Day Scenery Gallery
+        item {
+            Box(modifier = Modifier.fillMaxWidth().darkGlassCard(RoundedCornerShape(22.dp)).padding(18.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("7-DAY SCENERY GALLERY", color = Color(0xFF8C949E), fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.4.sp)
+                    if (gallery.isEmpty()) {
+                        Text("Snapshots save automatically each day as you build focus.", color = Color(0xFF6B727B), fontSize = 12.sp)
+                    } else {
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            items(gallery, key = { it.dateKey }) { snap ->
+                                val snapTheme = SceneryTheme.fromId(snap.themeId) ?: SceneryTheme.MOUNTAIN
+                                val thumb = rememberSampledSceneryBitmap(snapTheme.drawableRes, maxDimension = 320)
+                                Column(
+                                    modifier = Modifier.width(88.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(width = 88.dp, height = 114.dp)
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .border(1.dp, Color(0x26FFFFFF), RoundedCornerShape(14.dp))
+                                    ) {
+                                        if (thumb != null) {
+                                            Image(bitmap = thumb, contentDescription = snap.dateKey, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                                        }
+                                        Box(
+                                            modifier = Modifier
+                                                .align(Alignment.BottomCenter)
+                                                .fillMaxWidth()
+                                                .background(Color(0xCC07090B))
+                                                .padding(vertical = 3.dp),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text("${snap.percent}%", color = snapTheme.accent, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                        }
+                                    }
+                                    Text(snap.dateKey.takeLast(5), color = Color(0xFF94A3B8), fontSize = 11.sp)
+                                }
                             }
                         }
                     }
@@ -1505,20 +1555,9 @@ private fun SettingsAndSceneryTab(
         }
 
         item {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .darkGlassCard(shape = RoundedCornerShape(22.dp))
-                    .padding(18.dp)
-            ) {
+            Box(modifier = Modifier.fillMaxWidth().darkGlassCard(RoundedCornerShape(22.dp)).padding(18.dp)) {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text(
-                        text = "GATEKEEPER SETTINGS",
-                        color = Color(0xFF8C949E),
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 1.4.sp
-                    )
+                    Text("GATEKEEPER SETTINGS", color = Color(0xFF8C949E), fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.4.sp)
 
                     OutlinedTextField(
                         value = apiKey,
@@ -1528,10 +1567,8 @@ private fun SettingsAndSceneryTab(
                         shape = RoundedCornerShape(14.dp),
                         modifier = Modifier.fillMaxWidth(),
                         colors = OutlinedTextFieldDefaults.colors(
-                            focusedTextColor = Color.White,
-                            unfocusedTextColor = Color.White,
-                            focusedBorderColor = Color(0xFF4ADE80),
-                            unfocusedBorderColor = Color(0xFF232830)
+                            focusedTextColor = Color.White, unfocusedTextColor = Color.White,
+                            focusedBorderColor = Color(0xFF4ADE80), unfocusedBorderColor = Color(0xFF232830)
                         )
                     )
 
@@ -1542,10 +1579,8 @@ private fun SettingsAndSceneryTab(
                         shape = RoundedCornerShape(14.dp),
                         modifier = Modifier.fillMaxWidth(),
                         colors = OutlinedTextFieldDefaults.colors(
-                            focusedTextColor = Color.White,
-                            unfocusedTextColor = Color.White,
-                            focusedBorderColor = Color(0xFF4ADE80),
-                            unfocusedBorderColor = Color(0xFF232830)
+                            focusedTextColor = Color.White, unfocusedTextColor = Color.White,
+                            focusedBorderColor = Color(0xFF4ADE80), unfocusedBorderColor = Color(0xFF232830)
                         )
                     )
 
@@ -1564,12 +1599,7 @@ private fun SettingsAndSceneryTab(
                                     .padding(vertical = 10.dp),
                                 contentAlignment = Alignment.Center
                             ) {
-                                Text(
-                                    text = level,
-                                    color = Color.White,
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.SemiBold
-                                )
+                                Text(level, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                             }
                         }
                     }
@@ -1578,60 +1608,24 @@ private fun SettingsAndSceneryTab(
                         modifier = Modifier
                             .fillMaxWidth()
                             .iosBounceClick { onSave() }
-                            .darkGlassCard(
-                                shape = RoundedCornerShape(14.dp),
-                                tint = Color(0xFF21402F),
-                                borderColor = Color(0x664ADE80)
-                            )
+                            .darkGlassCard(RoundedCornerShape(14.dp), Color(0xFF21402F), Color(0x664ADE80))
                             .padding(vertical = 13.dp),
                         contentAlignment = Alignment.Center
                     ) {
-                        Text(
-                            text = if (savedBanner) "Saved ✓" else "Save Configuration",
-                            color = Color.White,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 14.sp
-                        )
+                        Text(if (savedBanner) "Saved ✓" else "Save Configuration", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp)
                     }
                 }
             }
         }
 
         item {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .darkGlassCard(shape = RoundedCornerShape(22.dp))
-                    .padding(18.dp)
-            ) {
+            Box(modifier = Modifier.fillMaxWidth().darkGlassCard(RoundedCornerShape(22.dp)).padding(18.dp)) {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "RECENT EXCUSE MEMORY",
-                            color = Color(0xFF8C949E),
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = 1.4.sp
-                        )
-
-                        Text(
-                            text = "Reset Stats",
-                            color = Color(0xFFFDA4AF),
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.clickable { onResetStats() }
-                        )
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Text("RECENT EXCUSE MEMORY", color = Color(0xFF8C949E), fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.4.sp)
+                        Text("Reset Stats", color = Color(0xFFFDA4AF), fontSize = 11.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.clickable { onResetStats() })
                     }
-                    Text(
-                        text = recentMemory,
-                        color = Color(0xFFCBD5E1),
-                        fontSize = 12.sp,
-                        lineHeight = 18.sp
-                    )
+                    Text(recentMemory, color = Color(0xFFCBD5E1), fontSize = 12.sp, lineHeight = 18.sp)
                 }
             }
         }
@@ -1641,7 +1635,5 @@ private fun SettingsAndSceneryTab(
 private fun isAccessibilityServiceEnabled(ctx: Context): Boolean {
     val am = ctx.getSystemService(Context.ACCESSIBILITY_SERVICE) as AccessibilityManager
     val enabledServices = am.getEnabledAccessibilityServiceList(AccessibilityServiceInfo.FEEDBACK_GENERIC)
-    return enabledServices.any {
-        it.resolveInfo.serviceInfo.packageName == ctx.packageName
-    }
+    return enabledServices.any { it.resolveInfo.serviceInfo.packageName == ctx.packageName }
 }
