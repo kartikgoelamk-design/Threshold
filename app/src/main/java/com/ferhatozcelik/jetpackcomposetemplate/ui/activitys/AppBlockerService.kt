@@ -20,7 +20,6 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -87,6 +86,7 @@ object GatekeeperEngine {
     private val temporaryUnlocks = mutableMapOf<String, Long>()
     private val lastGrantedMinutes = mutableMapOf<String, Int>()
     private val lastGrantedReasons = mutableMapOf<String, String>()
+    private val lastRefusalCreditTime = mutableMapOf<String, Long>()
 
     var onPassGranted: ((pkg: String, appName: String, durationMillis: Long) -> Unit)? = null
 
@@ -122,10 +122,6 @@ object GatekeeperEngine {
             - Style: Smart, perceptive, conversational, and witty—understands nuance, plays along when an excuse is reasonable or funny, and calls out repeated patterns without sounding like a broken record.
             """.trimIndent()
         ) ?: ""
-
-    fun setProfileMemory(ctx: Context, profile: String) {
-        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY_PROFILE, profile).apply()
-    }
 
     fun getRecentMemory(ctx: Context): String =
         ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -192,8 +188,25 @@ object GatekeeperEngine {
         onPassGranted?.invoke(pkg, appName, durationMillis)
     }
 
+    fun extractRequestedMinutes(text: String): Int {
+        val match = Regex("(\\d{1,3})\\s*(min|mins|minute|minutes|m\\b)", RegexOption.IGNORE_CASE)
+            .find(text)
+        val parsed = match?.groupValues?.getOrNull(1)?.toIntOrNull()
+        return (parsed ?: 10).coerceIn(1, 60)
+    }
+
+    fun creditSavedTimeOnce(ctx: Context, pkg: String, minutes: Int): Int {
+        val now = System.currentTimeMillis()
+        val last = lastRefusalCreditTime[pkg] ?: 0L
+        if (now - last < 45_000L) return 0
+        lastRefusalCreditTime[pkg] = now
+        ScreenTimeVaultStore.addTimeSavedMinutes(ctx, minutes)
+        return minutes
+    }
+
     suspend fun evaluateIntent(
         ctx: Context,
+        pkg: String,
         appName: String,
         latestUserExcuse: String,
         conversationHistory: String
@@ -319,6 +332,11 @@ object GatekeeperEngine {
             }
             val unlocked = minutes > 0
             logCheckinMemory(ctx, appName, latestUserExcuse, finalMsg, unlocked, minutes)
+
+            if (!unlocked) {
+                val requested = extractRequestedMinutes(latestUserExcuse)
+                creditSavedTimeOnce(ctx, pkg, requested)
+            }
 
             GatekeeperReply(
                 message = finalMsg,
@@ -559,6 +577,9 @@ class AppBlockerService : AccessibilityService() {
         lastPromptedPkg = pkg
         lastPromptTime = now
 
+        // Count every interception in Times Stopped
+        ScreenTimeVaultStore.incrementTimesStopped(this)
+
         val appName = try {
             val info = packageManager.getApplicationInfo(pkg, 0)
             packageManager.getApplicationLabel(info).toString()
@@ -717,14 +738,20 @@ private fun GatekeeperScreen(
         }
     }
 
-    BackHandler { onDismissHome() }
+    fun handleWalkAway() {
+        if (!isExpiredPass && grantedPass == null) {
+            GatekeeperEngine.creditSavedTimeOnce(ctx, targetPkg, 10)
+        }
+        onDismissHome()
+    }
+
+    BackHandler { handleWalkAway() }
 
     Surface(
         modifier = Modifier.fillMaxSize(),
         color = Color(0xFF07090B)
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
-            // Subtle, dark, continuously moving top aurora (deep blue, emerald green, violet)
             DarkMovingTopAurora(
                 isExpiredPass = isExpiredPass,
                 isGranted = grantedPass != null
@@ -738,13 +765,11 @@ private fun GatekeeperScreen(
             ) {
                 Spacer(Modifier.height(10.dp))
 
-                // Minimalistic Dark Top Bar matching reference design
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(42.dp)
                 ) {
-                    // Top-left circular '✕' dismiss button
                     Box(
                         modifier = Modifier
                             .align(Alignment.CenterStart)
@@ -752,7 +777,7 @@ private fun GatekeeperScreen(
                             .clip(CircleShape)
                             .background(Color(0xFF1A1E22))
                             .border(1.dp, Color(0x1FFFFFFF), CircleShape)
-                            .clickable { onDismissHome() },
+                            .clickable { handleWalkAway() },
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
@@ -763,7 +788,6 @@ private fun GatekeeperScreen(
                         )
                     }
 
-                    // Center pill: "Gatekeeper • Check In"
                     Box(
                         modifier = Modifier
                             .align(Alignment.Center)
@@ -793,7 +817,6 @@ private fun GatekeeperScreen(
 
                 Spacer(Modifier.height(14.dp))
 
-                // Chat stream + Interactive Pull Ticket Pass (never auto-opens until you pull/tap it!)
                 LazyColumn(
                     state = listState,
                     modifier = Modifier.weight(1f),
@@ -830,7 +853,6 @@ private fun GatekeeperScreen(
                     }
                 }
 
-                // Bottom Minimalist Pill Input Bar ("Reply to Gatekeeper" + circular ↑ button)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -898,6 +920,7 @@ private fun GatekeeperScreen(
                                 scope.launch {
                                     val reply = GatekeeperEngine.evaluateIntent(
                                         ctx,
+                                        targetPkg,
                                         appName,
                                         userMsg,
                                         transcript
@@ -927,11 +950,6 @@ private fun GatekeeperScreen(
     }
 }
 
-/**
- * Interactive Perforated Cream Ticket Pass matching the exact ticket layout:
- * Left stub ("PASS", large serif "10 min", app icon + name) + perforated tear line +
- * right pull stub ("PULL ->") that slides/tears open when pulled or tapped.
- */
 @Composable
 private fun InteractivePullTicketPass(
     appName: String,
@@ -967,7 +985,6 @@ private fun InteractivePullTicketPass(
                 .height(136.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            // Left Main Ticket Body
             Box(
                 modifier = Modifier
                     .weight(1f)
@@ -975,7 +992,6 @@ private fun InteractivePullTicketPass(
                     .clip(RoundedCornerShape(topStart = 20.dp, bottomStart = 20.dp, topEnd = 10.dp, bottomEnd = 10.dp))
                     .background(creamPaper)
             ) {
-                // Left edge circular ticket punch notch
                 Box(
                     modifier = Modifier
                         .align(Alignment.CenterStart)
@@ -1037,7 +1053,6 @@ private fun InteractivePullTicketPass(
                 }
             }
 
-            // Vertical Perforated Tear Line
             Canvas(
                 modifier = Modifier
                     .width(2.dp)
@@ -1053,7 +1068,6 @@ private fun InteractivePullTicketPass(
                 )
             }
 
-            // Right Draggable / Tappable "PULL ->" Stub
             Box(
                 modifier = Modifier
                     .offset { IntOffset(animatedOffsetPx.roundToInt(), 0) }
@@ -1108,7 +1122,6 @@ private fun InteractivePullTicketPass(
             }
         }
 
-        // Subtle dark instruction bar underneath ticket
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1133,10 +1146,6 @@ private fun InteractivePullTicketPass(
     }
 }
 
-/**
- * Dark, moody, continuously moving top-half aurora blending deep emerald green,
- * midnight blue, and subtle violet—leaving the lower screen pitch dark.
- */
 @Composable
 private fun DarkMovingTopAurora(isExpiredPass: Boolean, isGranted: Boolean) {
     val infinite = rememberInfiniteTransition(label = "darkTopAurora")
@@ -1162,17 +1171,17 @@ private fun DarkMovingTopAurora(isExpiredPass: Boolean, isGranted: Boolean) {
     val emeraldGlow = when {
         isExpiredPass -> Color(0x3D991B1B)
         isGranted -> Color(0x47065F46)
-        else -> Color(0x42065F46) // Deep dark forest emerald
+        else -> Color(0x42065F46)
     }
     val midnightBlueGlow = when {
         isExpiredPass -> Color(0x387F1D1D)
         isGranted -> Color(0x3D1E3A8A)
-        else -> Color(0x471E3A8A) // Dark midnight sapphire blue
+        else -> Color(0x471E3A8A)
     }
     val darkPurpleGlow = when {
         isExpiredPass -> Color(0x2E881337)
         isGranted -> Color(0x333B0764)
-        else -> Color(0x3D4C1D95) // Deep nocturnal violet-purple
+        else -> Color(0x3D4C1D95)
     }
 
     Canvas(modifier = Modifier.fillMaxSize()) {
@@ -1181,7 +1190,6 @@ private fun DarkMovingTopAurora(isExpiredPass: Boolean, isGranted: Boolean) {
 
         drawRect(color = Color(0xFF07090B))
 
-        // Sweeping Dark Blue Lobe (Top-Left to Center)
         val blueCenter = Offset(
             x = w * (0.26f + 0.22f * cos(phase)),
             y = h * (0.08f + 0.05f * sin(phase))
@@ -1196,7 +1204,6 @@ private fun DarkMovingTopAurora(isExpiredPass: Boolean, isGranted: Boolean) {
             center = blueCenter
         )
 
-        // Sweeping Dark Emerald-Green Lobe (Top-Right to Center)
         val greenCenter = Offset(
             x = w * (0.74f - 0.22f * cos(phase)),
             y = h * (0.11f + 0.06f * sin(phase * 1.2f))
@@ -1211,7 +1218,6 @@ private fun DarkMovingTopAurora(isExpiredPass: Boolean, isGranted: Boolean) {
             center = greenCenter
         )
 
-        // Sweeping Dark Violet-Purple Lobe (Upper-Mid Ribbon)
         val purpleCenter = Offset(
             x = w * (0.50f + 0.26f * sin(phase)),
             y = h * (0.18f - 0.05f * cos(phase))
@@ -1226,7 +1232,6 @@ private fun DarkMovingTopAurora(isExpiredPass: Boolean, isGranted: Boolean) {
             center = purpleCenter
         )
 
-        // Smooth fade to pure dark obsidian below 45% height
         drawRect(
             brush = Brush.verticalGradient(
                 colors = listOf(
