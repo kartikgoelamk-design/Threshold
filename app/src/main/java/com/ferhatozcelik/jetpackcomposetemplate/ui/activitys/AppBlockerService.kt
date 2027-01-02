@@ -40,6 +40,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -217,9 +218,9 @@ object GatekeeperEngine {
             $pastLog
 
             How to respond:
-            1. Be perceptive, adaptive, and natural—like an intelligent friend who remembers everything you've talked about today. Keep replies concise (1-3 short sentences).
+            1. Write 1 to 2 complete, punchy sentences. Never cut off mid-sentence.
             2. React directly to Kartik's specific excuse and his recent check-in history. If he used a similar excuse earlier, bounced between apps, or just had a timed pass expire, bring up that exact detail naturally.
-            3. Do NOT repeat the same catchphrases or mention "AIIMS Rishikesh" in every reply—only bring it up occasionally when it fits naturally or when he really needs a reality check. Vary your tone, humor, and pushback every time.
+            3. Do NOT repeat the same catchphrases or mention "AIIMS Rishikesh" in every reply—only bring it up occasionally when it fits naturally. Vary your tone, humor, and pushback every time.
             4. Play along when he has a legitimate task, study lookup, or earned breather, and match the granted time (1, 5, 10, or 15 minutes) to what he asked for.
             5. End your response on a new line with EXACTLY one tag:
                [DECISION: DENY]
@@ -234,13 +235,13 @@ object GatekeeperEngine {
         """.trimIndent()
 
         try {
-            val endpoint = URL("https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=$apiKey")
+            val endpoint = URL("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=$apiKey")
             val conn = (endpoint.openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
                 setRequestProperty("Content-Type", "application/json; charset=UTF-8")
                 doOutput = true
                 connectTimeout = 15_000
-                readTimeout = 20_000
+                readTimeout = 25_000
             }
 
             val payload = JSONObject().apply {
@@ -251,6 +252,13 @@ object GatekeeperEngine {
                     put("role", "user")
                     put("parts", JSONArray().put(JSONObject().put("text", conversationHistory)))
                 }))
+                put("generationConfig", JSONObject().apply {
+                    put("temperature", 0.85)
+                    put("maxOutputTokens", 1024)
+                    put("thinkingConfig", JSONObject().apply {
+                        put("thinkingBudget", 0)
+                    })
+                })
             }
 
             conn.outputStream.use { os ->
@@ -270,14 +278,22 @@ object GatekeeperEngine {
                 return@withContext GatekeeperReply("API error: $errMsg", unlocked = false)
             }
 
-            val raw = JSONObject(body)
+            val candidate = JSONObject(body)
                 .getJSONArray("candidates")
                 .getJSONObject(0)
+
+            val partsArray = candidate
                 .getJSONObject("content")
                 .getJSONArray("parts")
-                .getJSONObject(0)
-                .getString("text")
-                .trim()
+
+            val fullTextBuilder = StringBuilder()
+            for (i in 0 until partsArray.length()) {
+                val partObj = partsArray.getJSONObject(i)
+                if (partObj.has("text")) {
+                    fullTextBuilder.append(partObj.getString("text"))
+                }
+            }
+            val raw = fullTextBuilder.toString().trim()
 
             val minutes = when {
                 raw.contains("[DECISION: ALLOW_15]") -> 15
@@ -333,17 +349,17 @@ object GatekeeperEngine {
             His excuse when he asked for the pass was: "${originalReason.ifBlank { "a quick check" }}".
             Context: $profile
 
-            Write ONE punchy, natural closing check-in line (1-2 short sentences) acknowledging that his $grantedMinutes $unit for that specific excuse is up, asking if he wrapped it up or nudging him back to work. Vary your phrasing—do not use clichés or repeat the same phrase every time. Output ONLY the message text, no tags.
+            Write ONE punchy, complete closing check-in line (1-2 short sentences) acknowledging that his $grantedMinutes $unit for that specific excuse is up, asking if he wrapped it up or nudging him back to work. Vary your phrasing—do not use clichés or repeat the same phrase every time. Output ONLY the message text, no tags.
         """.trimIndent()
 
         try {
-            val endpoint = URL("https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=$apiKey")
+            val endpoint = URL("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=$apiKey")
             val conn = (endpoint.openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
                 setRequestProperty("Content-Type", "application/json; charset=UTF-8")
                 doOutput = true
                 connectTimeout = 8_000
-                readTimeout = 10_000
+                readTimeout = 12_000
             }
 
             val payload = JSONObject().apply {
@@ -351,6 +367,13 @@ object GatekeeperEngine {
                     put("role", "user")
                     put("parts", JSONArray().put(JSONObject().put("text", prompt)))
                 }))
+                put("generationConfig", JSONObject().apply {
+                    put("temperature", 0.85)
+                    put("maxOutputTokens", 1024)
+                    put("thinkingConfig", JSONObject().apply {
+                        put("thinkingBudget", 0)
+                    })
+                })
             }
 
             conn.outputStream.use { os ->
@@ -359,16 +382,18 @@ object GatekeeperEngine {
 
             if (conn.responseCode !in 200..299) return@withContext fallback
             val body = conn.inputStream?.bufferedReader()?.use { it.readText() } ?: return@withContext fallback
-            val text = JSONObject(body)
+            val partsArray = JSONObject(body)
                 .getJSONArray("candidates")
                 .getJSONObject(0)
                 .getJSONObject("content")
                 .getJSONArray("parts")
-                .getJSONObject(0)
-                .getString("text")
-                .trim()
 
-            text.ifBlank { fallback }
+            val sb = StringBuilder()
+            for (i in 0 until partsArray.length()) {
+                val p = partsArray.getJSONObject(i)
+                if (p.has("text")) sb.append(p.getString("text"))
+            }
+            sb.toString().trim().ifBlank { fallback }
         } catch (_: Exception) {
             fallback
         }
@@ -614,6 +639,32 @@ class GatekeeperActivity : ComponentActivity() {
     }
 }
 
+private fun Modifier.iosLiquidGlass(
+    shape: Shape,
+    tint: Color = Color(0x66131A2E),
+    borderColors: List<Color> = listOf(
+        Color(0x66FFFFFF),
+        Color(0x26A78BFA),
+        Color(0x3360A5FA)
+    )
+): Modifier = this
+    .clip(shape)
+    .background(tint)
+    .background(
+        Brush.verticalGradient(
+            colors = listOf(
+                Color(0x33FFFFFF),
+                Color(0x08FFFFFF),
+                Color(0x1493C5FD)
+            )
+        )
+    )
+    .border(
+        width = 1.dp,
+        brush = Brush.linearGradient(colors = borderColors),
+        shape = shape
+    )
+
 @Composable
 private fun GatekeeperScreen(
     targetPkg: String,
@@ -695,12 +746,11 @@ private fun GatekeeperScreen(
 
     Surface(
         modifier = Modifier.fillMaxSize(),
-        color = Color(0xFF07090F)
+        color = Color(0xFF05070E)
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
-            GeminiAuraBackground(isExpiredPass = isExpiredPass, isGranted = grantedMinutes != null)
+            GeminiAuroraBackground(isExpiredPass = isExpiredPass, isGranted = grantedMinutes != null)
 
-            // Outer column uses ONLY statusBarsPadding() — never imePadding() — so the header stays locked at top
             Column(
                 modifier = Modifier
                     .fillMaxSize()
@@ -709,22 +759,17 @@ private fun GatekeeperScreen(
             ) {
                 Spacer(Modifier.height(14.dp))
 
-                // Pinned Top Header Card
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(22.dp))
-                        .background(Color(0xB3121624))
-                        .border(
-                            1.dp,
-                            Brush.horizontalGradient(
-                                listOf(
-                                    Color(0x6660A5FA),
-                                    Color(0x66C084FC),
-                                    Color(0x66F472B6)
-                                )
-                            ),
-                            RoundedCornerShape(22.dp)
+                        .iosLiquidGlass(
+                            shape = RoundedCornerShape(24.dp),
+                            tint = Color(0x6612182B),
+                            borderColors = listOf(
+                                Color(0x80FFFFFF),
+                                Color(0x66A78BFA),
+                                Color(0x6638BDF8)
+                            )
                         )
                         .padding(14.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -785,27 +830,26 @@ private fun GatekeeperScreen(
                         )
                     }
 
-                    Surface(
-                        shape = RoundedCornerShape(999.dp),
-                        color = if (isExpiredPass) Color(0x33F43F5E) else Color(0x333B82F6),
-                        border = BorderStroke(
-                            1.dp,
-                            if (isExpiredPass) Color(0x66FB7185) else Color(0x6660A5FA)
-                        )
+                    Box(
+                        modifier = Modifier
+                            .iosLiquidGlass(
+                                shape = RoundedCornerShape(999.dp),
+                                tint = if (isExpiredPass) Color(0x4DF43F5E) else Color(0x4D3B82F6),
+                                borderColors = listOf(Color(0x80FFFFFF), Color(0x4D93C5FD))
+                            )
+                            .padding(horizontal = 12.dp, vertical = 6.dp)
                     ) {
                         Text(
                             text = if (isExpiredPass) "Locked" else GatekeeperEngine.getStrictness(ctx),
-                            color = if (isExpiredPass) Color(0xFFFDA4AF) else Color(0xFFBFDBFE),
+                            color = Color.White,
                             fontSize = 11.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                            fontWeight = FontWeight.SemiBold
                         )
                     }
                 }
 
-                Spacer(Modifier.height(12.dp))
+                Spacer(Modifier.height(14.dp))
 
-                // Flexible Chat Area shrinks smoothly above keyboard while keeping top header fixed
                 LazyColumn(
                     state = listState,
                     modifier = Modifier.weight(1f),
@@ -833,7 +877,6 @@ private fun GatekeeperScreen(
                     }
                 }
 
-                // Only the bottom composer dock rides above the IME keyboard
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -845,34 +888,57 @@ private fun GatekeeperScreen(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        OutlinedTextField(
-                            value = input,
-                            onValueChange = { input = it },
-                            placeholder = {
-                                Text(
-                                    if (isExpiredPass) "Done, or need another minute?" else "State your specific reason...",
-                                    color = Color(0xFF94A3B8)
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .iosLiquidGlass(
+                                    shape = RoundedCornerShape(20.dp),
+                                    tint = Color(0x66101628),
+                                    borderColors = listOf(
+                                        Color(0x73FFFFFF),
+                                        Color(0x4DA78BFA),
+                                        Color(0x4D60A5FA)
+                                    )
                                 )
-                            },
-                            modifier = Modifier.weight(1f),
-                            enabled = !loading && grantedMinutes == null,
-                            shape = RoundedCornerShape(18.dp),
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedTextColor = Color.White,
-                                unfocusedTextColor = Color.White,
-                                focusedBorderColor = Color(0xFFA78BFA),
-                                unfocusedBorderColor = Color(0x4D64748B),
-                                focusedContainerColor = Color(0xCC111625),
-                                unfocusedContainerColor = Color(0xB3111625)
+                        ) {
+                            OutlinedTextField(
+                                value = input,
+                                onValueChange = { input = it },
+                                placeholder = {
+                                    Text(
+                                        if (isExpiredPass) "Done, or need another minute?" else "State your specific reason...",
+                                        color = Color(0xFFCBD5E1)
+                                    )
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                                enabled = !loading && grantedMinutes == null,
+                                shape = RoundedCornerShape(20.dp),
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedTextColor = Color.White,
+                                    unfocusedTextColor = Color.White,
+                                    focusedBorderColor = Color.Transparent,
+                                    unfocusedBorderColor = Color.Transparent,
+                                    disabledBorderColor = Color.Transparent,
+                                    focusedContainerColor = Color.Transparent,
+                                    unfocusedContainerColor = Color.Transparent,
+                                    disabledContainerColor = Color.Transparent
+                                )
                             )
-                        )
+                        }
+
                         Spacer(Modifier.width(10.dp))
+
                         Button(
                             enabled = !loading && grantedMinutes == null && input.isNotBlank(),
-                            shape = RoundedCornerShape(18.dp),
-                            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
+                            shape = RoundedCornerShape(20.dp),
+                            contentPadding = PaddingValues(horizontal = 22.dp, vertical = 17.dp),
+                            border = BorderStroke(
+                                1.dp,
+                                Brush.verticalGradient(listOf(Color(0x99FFFFFF), Color(0x33A78BFA)))
+                            ),
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = Color(0xFF6366F1)
+                                containerColor = Color(0xCC4F46E5),
+                                disabledContainerColor = Color(0x55312E81)
                             ),
                             onClick = {
                                 val userMsg = input.trim()
@@ -906,7 +972,7 @@ private fun GatekeeperScreen(
                                 }
                             }
                         ) {
-                            Text("Ask", fontWeight = FontWeight.Bold)
+                            Text("Ask", fontWeight = FontWeight.Bold, color = Color.White)
                         }
                     }
 
@@ -914,11 +980,11 @@ private fun GatekeeperScreen(
                         onClick = { onDismissHome() },
                         modifier = Modifier
                             .align(Alignment.CenterHorizontally)
-                            .padding(top = 2.dp)
+                            .padding(top = 4.dp)
                     ) {
                         Text(
                             text = "Never mind, go back to studying",
-                            color = Color(0xFFCBD5E1),
+                            color = Color(0xFFE2E8F0),
                             fontWeight = FontWeight.Medium
                         )
                     }
@@ -929,93 +995,116 @@ private fun GatekeeperScreen(
 }
 
 @Composable
-private fun GeminiAuraBackground(isExpiredPass: Boolean, isGranted: Boolean) {
-    val infinite = rememberInfiniteTransition(label = "aura")
+private fun GeminiAuroraBackground(isExpiredPass: Boolean, isGranted: Boolean) {
+    val infinite = rememberInfiniteTransition(label = "geminiAurora")
     val angle by infinite.animateFloat(
         initialValue = 0f,
         targetValue = 6.28318f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 9000, easing = LinearEasing),
+            animation = tween(durationMillis = 8000, easing = LinearEasing),
             repeatMode = RepeatMode.Restart
         ),
-        label = "auraAngle"
+        label = "auroraAngle"
     )
     val pulse by infinite.animateFloat(
-        initialValue = 0.85f,
-        targetValue = 1.15f,
+        initialValue = 0.90f,
+        targetValue = 1.22f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 3200, easing = FastOutSlowInEasing),
+            animation = tween(durationMillis = 2800, easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Reverse
         ),
-        label = "auraPulse"
+        label = "auroraPulse"
     )
 
-    val c1 = when {
-        isGranted -> Color(0x5510B981)
-        isExpiredPass -> Color(0x55F43F5E)
-        else -> Color(0x553B82F6)
+    val royalBlue = when {
+        isGranted -> Color(0x9910B981)
+        isExpiredPass -> Color(0x99F43F5E)
+        else -> Color(0xB32563EB)
     }
-    val c2 = when {
-        isGranted -> Color(0x4406B6D4)
-        isExpiredPass -> Color(0x44FB923C)
-        else -> Color(0x558B5CF6)
+    val electricPurple = when {
+        isGranted -> Color(0x8806B6D4)
+        isExpiredPass -> Color(0x88FB7185)
+        else -> Color(0xB38B5CF6)
     }
-    val c3 = when {
-        isGranted -> Color(0x3334D399)
-        isExpiredPass -> Color(0x33E11D48)
-        else -> Color(0x44EC4899)
+    val neonCyan = when {
+        isGranted -> Color(0x7734D399)
+        isExpiredPass -> Color(0x77F97316)
+        else -> Color(0x8806B6D4)
+    }
+    val auroraMagenta = when {
+        isGranted -> Color(0x662DD4BF)
+        isExpiredPass -> Color(0x77E11D48)
+        else -> Color(0x80C026D3)
     }
 
     Canvas(modifier = Modifier.fillMaxSize()) {
         val w = size.width
         val h = size.height
 
-        drawCircle(
-            brush = Brush.radialGradient(
-                colors = listOf(c1, Color.Transparent),
-                center = Offset(
-                    x = w * (0.28f + 0.14f * cos(angle)),
-                    y = h * (0.22f + 0.08f * sin(angle))
-                ),
-                radius = w * 0.75f * pulse
-            ),
-            radius = w * 0.75f * pulse,
-            center = Offset(
-                x = w * (0.28f + 0.14f * cos(angle)),
-                y = h * (0.22f + 0.08f * sin(angle))
+        drawRect(
+            brush = Brush.verticalGradient(
+                colors = listOf(
+                    Color(0xFF070B1A),
+                    Color(0xFF0C0F26),
+                    Color(0xFF070916)
+                )
             )
         )
 
+        val c1 = Offset(
+            x = w * (0.24f + 0.18f * cos(angle)),
+            y = h * (0.20f + 0.10f * sin(angle))
+        )
         drawCircle(
             brush = Brush.radialGradient(
-                colors = listOf(c2, Color.Transparent),
-                center = Offset(
-                    x = w * (0.76f - 0.14f * cos(angle)),
-                    y = h * (0.48f + 0.10f * sin(angle))
-                ),
-                radius = w * 0.80f * pulse
+                colors = listOf(royalBlue, royalBlue.copy(alpha = 0.25f), Color.Transparent),
+                center = c1,
+                radius = w * 0.85f * pulse
             ),
-            radius = w * 0.80f * pulse,
-            center = Offset(
-                x = w * (0.76f - 0.14f * cos(angle)),
-                y = h * (0.48f + 0.10f * sin(angle))
-            )
+            radius = w * 0.85f * pulse,
+            center = c1
         )
 
+        val c2 = Offset(
+            x = w * (0.78f - 0.18f * cos(angle)),
+            y = h * (0.44f + 0.12f * sin(angle))
+        )
         drawCircle(
             brush = Brush.radialGradient(
-                colors = listOf(c3, Color.Transparent),
-                center = Offset(
-                    x = w * (0.45f + 0.15f * sin(angle)),
-                    y = h * (0.82f - 0.06f * cos(angle))
-                ),
-                radius = w * 0.70f
+                colors = listOf(electricPurple, electricPurple.copy(alpha = 0.25f), Color.Transparent),
+                center = c2,
+                radius = w * 0.90f * pulse
             ),
-            radius = w * 0.70f,
-            center = Offset(
-                x = w * (0.45f + 0.15f * sin(angle)),
-                y = h * (0.82f - 0.06f * cos(angle))
-            )
+            radius = w * 0.90f * pulse,
+            center = c2
+        )
+
+        val c3 = Offset(
+            x = w * (0.20f + 0.16f * sin(angle)),
+            y = h * (0.56f - 0.08f * cos(angle))
+        )
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(neonCyan, Color.Transparent),
+                center = c3,
+                radius = w * 0.72f
+            ),
+            radius = w * 0.72f,
+            center = c3
+        )
+
+        val c4 = Offset(
+            x = w * (0.55f + 0.20f * sin(angle)),
+            y = h * (0.82f - 0.07f * cos(angle))
+        )
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(auroraMagenta, Color.Transparent),
+                center = c4,
+                radius = w * 0.82f * pulse
+            ),
+            radius = w * 0.82f * pulse,
+            center = c4
         )
     }
 }
@@ -1039,10 +1128,10 @@ private fun AnimatedChatBubble(isUser: Boolean, text: String) {
         )
     ) {
         val bubbleShape = RoundedCornerShape(
-            topStart = 20.dp,
-            topEnd = 20.dp,
-            bottomStart = if (isUser) 20.dp else 6.dp,
-            bottomEnd = if (isUser) 6.dp else 20.dp
+            topStart = 22.dp,
+            topEnd = 22.dp,
+            bottomStart = if (isUser) 22.dp else 6.dp,
+            bottomEnd = if (isUser) 6.dp else 22.dp
         )
 
         Box(
@@ -1051,23 +1140,15 @@ private fun AnimatedChatBubble(isUser: Boolean, text: String) {
         ) {
             Box(
                 modifier = Modifier
-                    .widthIn(max = 330.dp)
-                    .clip(bubbleShape)
-                    .background(
-                        if (isUser) {
-                            Brush.horizontalGradient(
-                                listOf(Color(0xFF2563EB), Color(0xFF6366F1))
-                            )
+                    .widthIn(max = 335.dp)
+                    .iosLiquidGlass(
+                        shape = bubbleShape,
+                        tint = if (isUser) Color(0x992563EB) else Color(0x6613192E),
+                        borderColors = if (isUser) {
+                            listOf(Color(0xB3FFFFFF), Color(0x8093C5FD), Color(0x80C084FC))
                         } else {
-                            Brush.horizontalGradient(
-                                listOf(Color(0xCC161B2E), Color(0xCC1E1B36))
-                            )
+                            listOf(Color(0x73FFFFFF), Color(0x66A78BFA), Color(0x4D38BDF8))
                         }
-                    )
-                    .border(
-                        width = 1.dp,
-                        color = if (isUser) Color(0x8093C5FD) else Color(0x4D8B5CF6),
-                        shape = bubbleShape
                     )
                     .padding(horizontal = 16.dp, vertical = 12.dp)
             ) {
@@ -1100,9 +1181,10 @@ private fun TypingDotsBubble() {
 
     Row(
         modifier = Modifier
-            .clip(RoundedCornerShape(20.dp))
-            .background(Color(0xCC161B2E))
-            .border(1.dp, Color(0x4D8B5CF6), RoundedCornerShape(20.dp))
+            .iosLiquidGlass(
+                shape = RoundedCornerShape(20.dp),
+                tint = Color(0x6613192E)
+            )
             .padding(horizontal = 16.dp, vertical = 14.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalAlignment = Alignment.CenterVertically
@@ -1113,7 +1195,7 @@ private fun TypingDotsBubble() {
                     .size(7.dp)
                     .alpha(alpha)
                     .clip(CircleShape)
-                    .background(Color(0xFFA78BFA))
+                    .background(Color(0xFFC084FC))
             )
         }
     }
@@ -1135,14 +1217,14 @@ private fun PassGrantedCard(appName: String, totalMinutes: Int, remainingSeconds
             animationSpec = spring(dampingRatio = Spring.DampingRatioLowBouncy)
         )
     ) {
-        Surface(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(22.dp),
-            color = Color(0xD90A2922),
-            border = BorderStroke(
-                1.5.dp,
-                Brush.horizontalGradient(listOf(Color(0xFF10B981), Color(0xFF38BDF8)))
-            )
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .iosLiquidGlass(
+                    shape = RoundedCornerShape(22.dp),
+                    tint = Color(0x80064E3B),
+                    borderColors = listOf(Color(0x99FFFFFF), Color(0xFF34D399), Color(0xFF38BDF8))
+                )
         ) {
             Row(
                 modifier = Modifier.padding(18.dp),
@@ -1152,7 +1234,7 @@ private fun PassGrantedCard(appName: String, totalMinutes: Int, remainingSeconds
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = "PASS GRANTED • $totalMinutes MIN",
-                        color = Color(0xFF34D399),
+                        color = Color(0xFF6EE7B7),
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Bold,
                         letterSpacing = 1.1.sp
@@ -1166,17 +1248,20 @@ private fun PassGrantedCard(appName: String, totalMinutes: Int, remainingSeconds
                     )
                 }
                 Spacer(Modifier.width(12.dp))
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = Color(0xFF064E3B),
-                    border = BorderStroke(1.dp, Color(0xFF34D399))
+                Box(
+                    modifier = Modifier
+                        .iosLiquidGlass(
+                            shape = RoundedCornerShape(14.dp),
+                            tint = Color(0x99022C22),
+                            borderColors = listOf(Color(0x99FFFFFF), Color(0xFF34D399))
+                        )
+                        .padding(horizontal = 14.dp, vertical = 8.dp)
                 ) {
                     Text(
                         text = timerText,
-                        color = Color(0xFF6EE7B7),
+                        color = Color(0xFFA7F3D0),
                         fontSize = 20.sp,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                        fontWeight = FontWeight.Bold
                     )
                 }
             }
