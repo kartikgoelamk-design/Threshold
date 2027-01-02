@@ -253,46 +253,61 @@ private val SCENERY_WORLDS = listOf(
             WorldMilestone(1850, "WEST RIDGE", 0.66f),
             WorldMilestone(2960, "PEAK 1", 1.0f)
         ),
-        // Densely traced along every S-curve of the dotted trail on world_1_sea_to_summit.png
         normalizedPath = listOf(
-            0.174f to 0.456f, // River Mouth 0 M
-            0.205f to 0.464f,
-            0.236f to 0.482f,
-            0.256f to 0.508f,
-            0.260f to 0.538f,
-            0.242f to 0.566f,
-            0.205f to 0.588f,
-            0.172f to 0.612f,
-            0.154f to 0.642f,
-            0.164f to 0.676f,
-            0.194f to 0.708f,
-            0.228f to 0.736f,
-            0.256f to 0.762f,
-            0.285f to 0.775f, // Lower Lake 340 M
-            0.318f to 0.774f,
-            0.352f to 0.764f,
-            0.376f to 0.738f,
-            0.398f to 0.712f,
-            0.428f to 0.702f,
-            0.464f to 0.702f,
-            0.498f to 0.688f,
-            0.526f to 0.662f,
-            0.538f to 0.630f,
-            0.528f to 0.595f,
-            0.526f to 0.560f, // West Ridge 1,850 M
-            0.548f to 0.525f,
+            0.145f to 0.443f,
+            0.168f to 0.443f,
+            0.192f to 0.447f,
+            0.214f to 0.456f,
+            0.232f to 0.471f,
+            0.244f to 0.491f,
+            0.247f to 0.514f,
+            0.238f to 0.536f,
+            0.219f to 0.553f,
+            0.193f to 0.566f,
+            0.166f to 0.581f,
+            0.143f to 0.600f,
+            0.128f to 0.625f,
+            0.124f to 0.654f,
+            0.132f to 0.684f,
+            0.150f to 0.711f,
+            0.175f to 0.733f,
+            0.205f to 0.749f,
+            0.236f to 0.761f,
+            0.264f to 0.769f,
+            0.292f to 0.768f,
+            0.317f to 0.757f,
+            0.335f to 0.737f,
+            0.351f to 0.714f,
+            0.370f to 0.698f,
+            0.394f to 0.696f,
+            0.418f to 0.706f,
+            0.442f to 0.714f,
+            0.468f to 0.712f,
+            0.493f to 0.697f,
+            0.514f to 0.674f,
+            0.526f to 0.646f,
+            0.525f to 0.618f,
+            0.518f to 0.592f,
+            0.522f to 0.565f,
+            0.536f to 0.538f,
+            0.556f to 0.514f,
             0.580f to 0.492f,
-            0.612f to 0.458f,
-            0.640f to 0.422f,
-            0.665f to 0.396f,
-            0.695f to 0.388f,
-            0.722f to 0.365f,
-            0.744f to 0.332f,
-            0.762f to 0.295f,
-            0.768f to 0.255f,
-            0.764f to 0.215f,
-            0.768f to 0.172f,
-            0.771f to 0.132f  // Peak 1 2,960 M
+            0.606f to 0.473f,
+            0.631f to 0.453f,
+            0.649f to 0.428f,
+            0.662f to 0.402f,
+            0.680f to 0.386f,
+            0.704f to 0.382f,
+            0.728f to 0.372f,
+            0.746f to 0.350f,
+            0.758f to 0.322f,
+            0.766f to 0.292f,
+            0.772f to 0.262f,
+            0.776f to 0.232f,
+            0.781f to 0.202f,
+            0.788f to 0.172f,
+            0.794f to 0.145f,
+            0.798f to 0.123f
         )
     ),
     SceneryWorld(
@@ -308,32 +323,36 @@ private val SCENERY_WORLDS = listOf(
             WorldMilestone(5230, "PEAK 2", 1.0f)
         ),
         normalizedPath = listOf(
-            0.275f to 0.865f, // Cloudline Camp 2,960 M
-            0.320f to 0.862f,
-            0.368f to 0.855f,
-            0.415f to 0.844f,
-            0.458f to 0.822f,
-            0.492f to 0.790f,
-            0.514f to 0.752f,
-            0.505f to 0.715f,
-            0.482f to 0.682f,
-            0.462f to 0.652f,
-            0.455f to 0.625f, // Starlight Ledge 3,720 M
-            0.478f to 0.598f,
-            0.514f to 0.580f,
-            0.555f to 0.566f,
-            0.594f to 0.546f,
-            0.624f to 0.518f,
-            0.642f to 0.485f,
-            0.644f to 0.455f, // Frost Pass 4,480 M
-            0.625f to 0.422f,
-            0.606f to 0.388f,
-            0.618f to 0.352f,
-            0.635f to 0.315f,
-            0.622f to 0.278f,
-            0.614f to 0.240f,
-            0.622f to 0.202f,
-            0.625f to 0.165f  // Peak 2 5,230 M
+            0.275f to 0.865f,
+            0.312f to 0.862f,
+            0.350f to 0.856f,
+            0.388f to 0.848f,
+            0.424f to 0.836f,
+            0.458f to 0.818f,
+            0.486f to 0.794f,
+            0.506f to 0.766f,
+            0.514f to 0.736f,
+            0.504f to 0.706f,
+            0.485f to 0.680f,
+            0.466f to 0.654f,
+            0.455f to 0.625f,
+            0.472f to 0.600f,
+            0.502f to 0.584f,
+            0.538f to 0.572f,
+            0.574f to 0.558f,
+            0.606f to 0.536f,
+            0.630f to 0.508f,
+            0.644f to 0.478f,
+            0.642f to 0.448f,
+            0.626f to 0.418f,
+            0.610f to 0.388f,
+            0.614f to 0.356f,
+            0.628f to 0.324f,
+            0.626f to 0.290f,
+            0.616f to 0.256f,
+            0.618f to 0.222f,
+            0.623f to 0.190f,
+            0.625f to 0.165f
         )
     ),
     SceneryWorld(
@@ -349,29 +368,32 @@ private val SCENERY_WORLDS = listOf(
             WorldMilestone(8163, "SUMMIT", 1.0f)
         ),
         normalizedPath = listOf(
-            0.315f to 0.845f, // Sunset Col 5,230 M
-            0.358f to 0.828f,
-            0.402f to 0.818f,
-            0.445f to 0.805f,
-            0.482f to 0.778f,
-            0.510f to 0.742f,
-            0.525f to 0.702f,
-            0.522f to 0.665f,
-            0.514f to 0.632f,
-            0.518f to 0.602f, // Amber Crest 6,180 M
-            0.532f to 0.562f,
-            0.558f to 0.542f,
-            0.592f to 0.538f,
-            0.618f to 0.512f,
-            0.640f to 0.478f,
-            0.656f to 0.442f,
-            0.655f to 0.408f, // Skyward Spine 7,140 M
-            0.668f to 0.372f,
-            0.684f to 0.335f,
-            0.696f to 0.295f,
-            0.705f to 0.252f,
-            0.710f to 0.206f,
-            0.712f to 0.160f  // Summit 8,163 M
+            0.315f to 0.845f,
+            0.350f to 0.832f,
+            0.386f to 0.822f,
+            0.422f to 0.812f,
+            0.456f to 0.796f,
+            0.486f to 0.774f,
+            0.508f to 0.744f,
+            0.522f to 0.710f,
+            0.524f to 0.676f,
+            0.516f to 0.642f,
+            0.514f to 0.610f,
+            0.524f to 0.578f,
+            0.544f to 0.552f,
+            0.572f to 0.540f,
+            0.602f to 0.528f,
+            0.626f to 0.502f,
+            0.644f to 0.472f,
+            0.656f to 0.440f,
+            0.655f to 0.408f,
+            0.666f to 0.376f,
+            0.680f to 0.342f,
+            0.692f to 0.306f,
+            0.702f to 0.268f,
+            0.708f to 0.230f,
+            0.711f to 0.194f,
+            0.712f to 0.160f
         )
     )
 )
@@ -417,10 +439,7 @@ private fun ThresholdDashboardApp() {
     var sessionRemainingSec by remember { mutableIntStateOf(initialSync.second) }
     var totalFocusSeconds by remember { mutableLongStateOf(initialSync.third) }
 
-    // Sub-second fractional progress (0f..1f within current second) for ultra-smooth 60fps climbing
     var subSecondFraction by remember { mutableFloatStateOf(0f) }
-
-    // Optional Trail Preview Scrub override (null = live real-time climb)
     var previewProgressOverride by remember { mutableStateOf<Float?>(null) }
 
     var selectedWorldIndex by remember { mutableIntStateOf(FocusJourneyStore.getSelectedWorld(ctx)) }
@@ -488,7 +507,6 @@ private fun ThresholdDashboardApp() {
         }
     }
 
-    // Smooth 60fps sub-second ticker + exact 1-second persistence
     LaunchedEffect(isTimerRunning) {
         if (!isTimerRunning) {
             subSecondFraction = 0f
@@ -522,7 +540,7 @@ private fun ThresholdDashboardApp() {
             } else {
                 subSecondFraction = (dtMs / 1000f).coerceIn(0f, 0.99f)
             }
-            delay(32L) // ~30-60fps silky-smooth sub-second updates
+            delay(32L)
         }
     }
 
@@ -580,7 +598,7 @@ private fun ThresholdDashboardApp() {
         }
     }
 
-    val unlockedWorldMax = (totalFocusSeconds / FocusJourneyStore.SECONDS_PER_WORLD).toInt().coerceIn(0, 2)
+    val unlockedWorldMax = 2
     val exactTotalFocusFloat = totalFocusSeconds.toFloat() + subSecondFraction
 
     if (isFullScreen) {
@@ -610,6 +628,7 @@ private fun ThresholdDashboardApp() {
                 world = SCENERY_WORLDS[selectedWorldIndex.coerceIn(0, 2)],
                 exactTotalFocusSec = exactTotalFocusFloat,
                 previewProgressOverride = previewProgressOverride,
+                onPreviewProgressChange = { previewProgressOverride = it },
                 sessionRemainingSec = sessionRemainingSec,
                 presetMinutes = presetMinutes,
                 isTimerRunning = isTimerRunning,
@@ -772,10 +791,7 @@ private fun ThresholdDashboardApp() {
                                 selectedWorldIndex = selectedWorldIndex,
                                 onSelectWorld = { idx ->
                                     selectedWorldIndex = idx
-                                    previewProgressOverride = null
-                                    if (idx <= unlockedWorldMax) {
-                                        FocusJourneyStore.setSelectedWorld(ctx, idx)
-                                    }
+                                    FocusJourneyStore.setSelectedWorld(ctx, idx)
                                 },
                                 previewProgressOverride = previewProgressOverride,
                                 onPreviewProgressChange = { previewProgressOverride = it },
@@ -916,6 +932,7 @@ private fun FullScreenFocusView(
     world: SceneryWorld,
     exactTotalFocusSec: Float,
     previewProgressOverride: Float?,
+    onPreviewProgressChange: (Float?) -> Unit,
     sessionRemainingSec: Int,
     presetMinutes: Int,
     isTimerRunning: Boolean,
@@ -932,7 +949,7 @@ private fun FullScreenFocusView(
     val effectiveTarget = (previewProgressOverride ?: liveProgress).coerceIn(0f, 1f)
     val smoothProgress by animateFloatAsState(
         targetValue = effectiveTarget,
-        animationSpec = tween(durationMillis = 280, easing = LinearEasing),
+        animationSpec = tween(durationMillis = 120, easing = LinearEasing),
         label = "fullSmoothProgress"
     )
 
@@ -974,7 +991,7 @@ private fun FullScreenFocusView(
         ) {
             Text(
                 text = when {
-                    previewProgressOverride != null -> "TRAIL PREVIEW"
+                    previewProgressOverride != null -> "TRAIL PREVIEW • ${world.name.uppercase()}"
                     isTimerRunning -> "FOCUS"
                     else -> "READY"
                 },
@@ -1040,7 +1057,6 @@ private fun FullScreenFocusView(
             )
         }
 
-        // Tiny Cross ('✕') in the Upper-Right Corner
         Box(
             modifier = Modifier
                 .align(Alignment.TopEnd)
@@ -1066,9 +1082,9 @@ private fun FullScreenFocusView(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
-                .padding(horizontal = 32.dp, vertical = 22.dp),
+                .padding(horizontal = 32.dp, vertical = 20.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
+            horizontalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             val noiseBg by animateColorAsState(
                 if (brownNoiseEnabled) Color(0x6610B981) else Color(0x66090D16),
@@ -1094,6 +1110,44 @@ private fun FullScreenFocusView(
                     fontSize = 12.sp,
                     fontWeight = FontWeight.SemiBold
                 )
+            }
+
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .iosDashGlass(
+                        shape = RoundedCornerShape(999.dp),
+                        tint = Color(0x66090D16)
+                    )
+                    .padding(horizontal = 14.dp, vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = "${(smoothProgress * 100).toInt()}%",
+                    color = world.accent,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                Slider(
+                    value = smoothProgress,
+                    onValueChange = { onPreviewProgressChange(it) },
+                    modifier = Modifier.weight(1f),
+                    colors = SliderDefaults.colors(
+                        thumbColor = Color.White,
+                        activeTrackColor = world.accent,
+                        inactiveTrackColor = Color(0x33FFFFFF)
+                    )
+                )
+                if (previewProgressOverride != null) {
+                    Text(
+                        text = "Live",
+                        color = Color(0xFF6EE7B7),
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.clickable { onPreviewProgressChange(null) }
+                    )
+                }
             }
 
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -1176,7 +1230,7 @@ private fun FocusAscentTab(
     val effectiveTarget = (previewProgressOverride ?: liveProgress).coerceIn(0f, 1f)
     val smoothProgress by animateFloatAsState(
         targetValue = effectiveTarget,
-        animationSpec = tween(durationMillis = 280, easing = LinearEasing),
+        animationSpec = tween(durationMillis = 120, easing = LinearEasing),
         label = "cardSmoothProgress"
     )
 
@@ -1289,7 +1343,7 @@ private fun FocusAscentTab(
                 ) {
                     Text(
                         text = when {
-                            previewProgressOverride != null -> "TRAIL PREVIEW"
+                            previewProgressOverride != null -> "TRAIL PREVIEW • ${world.name.uppercase()}"
                             isTimerRunning -> "FOCUS"
                             else -> "READY"
                         },
@@ -1504,7 +1558,6 @@ private fun FocusAscentTab(
             }
         }
 
-        // Checkpoints + Interactive Dotted-Path Scrub Preview Card
         item {
             Box(
                 modifier = Modifier
@@ -1567,14 +1620,13 @@ private fun FocusAscentTab(
                         }
                     }
 
-                    // Interactive Trail Scrub Slider so you can smoothly glide along the entire dotted path anytime
                     Column {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             Text(
-                                text = "Scrub Dotted Trail Path",
+                                text = "Scrub ${world.name} Trail Path",
                                 color = Color(0xFF94A3B8),
                                 fontSize = 11.sp
                             )
@@ -1724,7 +1776,7 @@ private fun SceneryArtworkWithTrail(
             val controlPoints = world.normalizedPath.map { (nx, ny) ->
                 Offset(offsetX + nx * drawnW, offsetY + ny * drawnH)
             }
-            val smoothCurvePoints = buildCatmullRomCurve(controlPoints, subdivisionsPerSegment = 12)
+            val smoothCurvePoints = buildCatmullRomCurve(controlPoints, subdivisionsPerSegment = 10)
             drawActiveClimbOverlay(
                 points = smoothCurvePoints,
                 progress = progress,
@@ -1738,7 +1790,7 @@ private fun SceneryArtworkWithTrail(
 
 private fun buildCatmullRomCurve(
     waypoints: List<Offset>,
-    subdivisionsPerSegment: Int = 12
+    subdivisionsPerSegment: Int = 10
 ): List<Offset> {
     if (waypoints.size < 2) return waypoints
     val result = ArrayList<Offset>((waypoints.size - 1) * subdivisionsPerSegment + 1)
@@ -1892,7 +1944,7 @@ private fun DrawScope.drawSeaToSummitAtmosphere(
     drawCircle(
         color = Color(0x33FEF08A),
         radius = 18f * pulse,
-        center = Offset(offsetX + 0.771f * drawnW, offsetY + 0.132f * drawnH)
+        center = Offset(offsetX + 0.798f * drawnW, offsetY + 0.123f * drawnH)
     )
 }
 
