@@ -252,58 +252,61 @@ private val SCENERY_WORLDS = listOf(
             WorldMilestone(1850, "WEST RIDGE", 0.66f),
             WorldMilestone(2960, "PEAK 1", 1.0f)
         ),
-        // Pixel-matched to 18598.jpg (every painted dash from River Mouth -> Lower Lake -> West Ridge -> Peak 1)
+        // Exact dash-by-dash trace calibrated from 18598.jpg
         normalizedPath = listOf(
-            0.138f to 0.448f, // River Mouth 0 M dot
-            0.165f to 0.446f,
-            0.194f to 0.453f,
-            0.218f to 0.468f,
-            0.232f to 0.489f,
-            0.234f to 0.514f,
-            0.222f to 0.538f,
-            0.198f to 0.556f,
-            0.168f to 0.574f,
-            0.142f to 0.596f,
-            0.125f to 0.624f,
-            0.122f to 0.654f,
-            0.133f to 0.684f,
-            0.156f to 0.712f,
-            0.186f to 0.736f,
-            0.220f to 0.755f,
-            0.256f to 0.768f, // Lower Lake 340 M dot
-            0.292f to 0.766f,
-            0.326f to 0.754f,
-            0.352f to 0.734f,
-            0.365f to 0.708f,
-            0.356f to 0.684f,
-            0.366f to 0.664f,
-            0.392f to 0.668f,
-            0.415f to 0.692f,
-            0.442f to 0.706f,
-            0.474f to 0.702f,
-            0.506f to 0.684f,
-            0.532f to 0.656f,
-            0.544f to 0.624f,
-            0.538f to 0.594f,
-            0.535f to 0.568f, // West Ridge 1,850 M dot
-            0.548f to 0.542f,
-            0.572f to 0.520f,
-            0.602f to 0.502f,
-            0.632f to 0.482f,
-            0.654f to 0.456f,
-            0.666f to 0.426f,
-            0.682f to 0.404f,
-            0.708f to 0.398f,
-            0.732f to 0.386f,
-            0.748f to 0.362f,
-            0.758f to 0.332f,
-            0.762f to 0.300f,
-            0.754f to 0.268f,
-            0.750f to 0.238f,
-            0.762f to 0.208f,
-            0.778f to 0.178f,
-            0.790f to 0.150f,
-            0.798f to 0.128f  // Peak 1 2,960 M dot
+            0.138f to 0.448f, // River Mouth 0 M
+            0.164f to 0.449f,
+            0.190f to 0.457f,
+            0.210f to 0.473f,
+            0.218f to 0.494f,
+            0.212f to 0.517f,
+            0.192f to 0.537f,
+            0.164f to 0.556f,
+            0.134f to 0.576f,
+            0.110f to 0.600f,
+            0.098f to 0.628f,
+            0.102f to 0.658f,
+            0.120f to 0.688f,
+            0.148f to 0.715f,
+            0.182f to 0.739f,
+            0.220f to 0.758f,
+            0.258f to 0.769f, // Lower Lake 340 M
+            0.296f to 0.766f,
+            0.334f to 0.756f,
+            0.364f to 0.742f,
+            0.372f to 0.722f,
+            0.354f to 0.702f,
+            0.350f to 0.682f,
+            0.372f to 0.672f,
+            0.402f to 0.678f,
+            0.432f to 0.696f,
+            0.464f to 0.704f,
+            0.496f to 0.694f,
+            0.524f to 0.672f,
+            0.542f to 0.642f,
+            0.544f to 0.612f,
+            0.532f to 0.586f,
+            0.525f to 0.562f, // West Ridge 1,850 M
+            0.538f to 0.538f,
+            0.562f to 0.518f,
+            0.592f to 0.504f,
+            0.624f to 0.492f,
+            0.650f to 0.472f,
+            0.662f to 0.444f,
+            0.665f to 0.415f,
+            0.675f to 0.398f,
+            0.704f to 0.398f,
+            0.734f to 0.388f,
+            0.756f to 0.368f,
+            0.768f to 0.340f,
+            0.766f to 0.310f,
+            0.754f to 0.282f,
+            0.748f to 0.256f,
+            0.758f to 0.228f,
+            0.774f to 0.198f,
+            0.788f to 0.168f,
+            0.796f to 0.142f,
+            0.800f to 0.124f  // Peak 1 2,960 M
         )
     ),
     SceneryWorld(
@@ -318,36 +321,38 @@ private val SCENERY_WORLDS = listOf(
             WorldMilestone(4480, "FROST PASS", 0.68f),
             WorldMilestone(5230, "PEAK 2", 1.0f)
         ),
-        // Pixel-matched to 18596.jpg (Cloudline Camp -> Lantern -> Starlight Ledge -> Frost Pass -> Peak 2)
+        // Exact trace calibrated from 18596.jpg including upper snowy switchbacks
         normalizedPath = listOf(
             0.248f to 0.865f, // Cloudline Camp 2,960 M
-            0.295f to 0.860f,
-            0.345f to 0.850f,
-            0.395f to 0.836f,
-            0.442f to 0.818f,
-            0.484f to 0.794f,
-            0.514f to 0.766f,
-            0.525f to 0.736f,
-            0.506f to 0.708f,
-            0.474f to 0.684f,
-            0.450f to 0.658f,
-            0.446f to 0.630f, // Starlight Ledge 3,720 M
-            0.468f to 0.606f,
-            0.505f to 0.588f,
-            0.548f to 0.574f,
-            0.592f to 0.556f,
-            0.628f to 0.530f,
-            0.652f to 0.498f,
-            0.660f to 0.460f, // Frost Pass 4,480 M
-            0.644f to 0.432f,
-            0.618f to 0.408f,
-            0.612f to 0.378f,
-            0.632f to 0.350f,
-            0.652f to 0.320f,
-            0.640f to 0.288f,
-            0.626f to 0.256f,
-            0.632f to 0.224f,
-            0.638f to 0.192f,
+            0.296f to 0.860f,
+            0.346f to 0.850f,
+            0.396f to 0.836f,
+            0.444f to 0.816f,
+            0.486f to 0.790f,
+            0.514f to 0.762f,
+            0.516f to 0.734f,
+            0.494f to 0.706f,
+            0.468f to 0.680f,
+            0.450f to 0.654f,
+            0.448f to 0.630f, // Starlight Ledge 3,720 M
+            0.474f to 0.608f,
+            0.512f to 0.586f,
+            0.554f to 0.564f,
+            0.594f to 0.540f,
+            0.628f to 0.512f,
+            0.652f to 0.480f,
+            0.658f to 0.446f, // Frost Pass 4,480 M
+            0.634f to 0.422f,
+            0.610f to 0.402f,
+            0.636f to 0.378f,
+            0.662f to 0.352f,
+            0.640f to 0.326f,
+            0.622f to 0.302f,
+            0.638f to 0.276f,
+            0.648f to 0.252f,
+            0.634f to 0.226f,
+            0.628f to 0.200f,
+            0.635f to 0.178f,
             0.639f to 0.165f  // Peak 2 5,230 M
         )
     ),
@@ -363,32 +368,30 @@ private val SCENERY_WORLDS = listOf(
             WorldMilestone(7140, "SKYWARD SPINE", 0.68f),
             WorldMilestone(8163, "SUMMIT", 1.0f)
         ),
-        // Pixel-matched to 18594.jpg (every painted white dash from Sunset Col -> Amber Crest -> Skyward Spine -> Summit)
+        // Exact white-dash trace calibrated from 18594.jpg
         normalizedPath = listOf(
             0.296f to 0.845f, // Sunset Col 5,230 M
-            0.336f to 0.826f,
-            0.378f to 0.812f,
-            0.418f to 0.794f,
-            0.452f to 0.770f,
-            0.480f to 0.742f,
-            0.498f to 0.710f,
-            0.506f to 0.676f,
-            0.504f to 0.642f,
-            0.514f to 0.608f, // Amber Crest 6,180 M
-            0.526f to 0.574f,
-            0.542f to 0.548f,
-            0.574f to 0.542f,
-            0.610f to 0.532f,
-            0.642f to 0.510f,
-            0.666f to 0.480f,
-            0.680f to 0.448f,
-            0.680f to 0.415f, // Skyward Spine 7,140 M
-            0.686f to 0.382f,
-            0.696f to 0.346f,
-            0.708f to 0.308f,
-            0.720f to 0.268f,
-            0.728f to 0.228f,
-            0.733f to 0.192f,
+            0.332f to 0.824f,
+            0.370f to 0.806f,
+            0.408f to 0.784f,
+            0.440f to 0.756f,
+            0.466f to 0.722f,
+            0.486f to 0.686f,
+            0.502f to 0.648f,
+            0.514f to 0.610f, // Amber Crest 6,180 M
+            0.522f to 0.574f,
+            0.538f to 0.544f,
+            0.572f to 0.532f,
+            0.608f to 0.518f,
+            0.640f to 0.494f,
+            0.664f to 0.462f,
+            0.678f to 0.428f,
+            0.682f to 0.394f, // Skyward Spine 7,140 M
+            0.692f to 0.358f,
+            0.704f to 0.320f,
+            0.716f to 0.280f,
+            0.726f to 0.240f,
+            0.732f to 0.200f,
             0.735f to 0.160f  // Summit 8,163 M
         )
     )
@@ -1772,7 +1775,7 @@ private fun SceneryArtworkWithTrail(
             val controlPoints = world.normalizedPath.map { (nx, ny) ->
                 Offset(offsetX + nx * drawnW, offsetY + ny * drawnH)
             }
-            val smoothCurvePoints = buildCatmullRomCurve(controlPoints, subdivisionsPerSegment = 10)
+            val smoothCurvePoints = buildCentripetalCurve(controlPoints, subdivisionsPerSegment = 8)
             drawActiveClimbOverlay(
                 points = smoothCurvePoints,
                 progress = progress,
@@ -1784,11 +1787,16 @@ private fun SceneryArtworkWithTrail(
     }
 }
 
-private fun buildCatmullRomCurve(
+/**
+ * Low-tension cubic spline (tension = 0.25) so dense dash waypoints stay pinned
+ * to sharp switchbacks and hairpins without overshooting or rounding off corners.
+ */
+private fun buildCentripetalCurve(
     waypoints: List<Offset>,
-    subdivisionsPerSegment: Int = 10
+    subdivisionsPerSegment: Int = 8
 ): List<Offset> {
     if (waypoints.size < 2) return waypoints
+    val tension = 0.25f
     val result = ArrayList<Offset>((waypoints.size - 1) * subdivisionsPerSegment + 1)
     for (i in 0 until waypoints.lastIndex) {
         val p0 = waypoints[(i - 1).coerceAtLeast(0)]
@@ -1796,23 +1804,23 @@ private fun buildCatmullRomCurve(
         val p2 = waypoints[i + 1]
         val p3 = waypoints[(i + 2).coerceAtMost(waypoints.lastIndex)]
 
+        val m1x = tension * (p2.x - p0.x)
+        val m1y = tension * (p2.y - p0.y)
+        val m2x = tension * (p3.x - p1.x)
+        val m2y = tension * (p3.y - p1.y)
+
         for (step in 0 until subdivisionsPerSegment) {
             val t = step.toFloat() / subdivisionsPerSegment.toFloat()
             val t2 = t * t
             val t3 = t2 * t
 
-            val x = 0.5f * (
-                (2f * p1.x) +
-                    (-p0.x + p2.x) * t +
-                    (2f * p0.x - 5f * p1.x + 4f * p2.x - p3.x) * t2 +
-                    (-p0.x + 3f * p1.x - 3f * p2.x + p3.x) * t3
-                )
-            val y = 0.5f * (
-                (2f * p1.y) +
-                    (-p0.y + p2.y) * t +
-                    (2f * p0.y - 5f * p1.y + 4f * p2.y - p3.y) * t2 +
-                    (-p0.y + 3f * p1.y - 3f * p2.y + p3.y) * t3
-                )
+            val h00 = 2f * t3 - 3f * t2 + 1f
+            val h10 = t3 - 2f * t2 + t
+            val h01 = -2f * t3 + 3f * t2
+            val h11 = t3 - t2
+
+            val x = h00 * p1.x + h10 * m1x + h01 * p2.x + h11 * m2x
+            val y = h00 * p1.y + h10 * m1y + h01 * p2.y + h11 * m2y
             result.add(Offset(x, y))
         }
     }
@@ -1940,7 +1948,7 @@ private fun DrawScope.drawSeaToSummitAtmosphere(
     drawCircle(
         color = Color(0x33FEF08A),
         radius = 18f * pulse,
-        center = Offset(offsetX + 0.798f * drawnW, offsetY + 0.128f * drawnH)
+        center = Offset(offsetX + 0.800f * drawnW, offsetY + 0.124f * drawnH)
     )
 }
 
