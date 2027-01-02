@@ -126,6 +126,32 @@ private fun Modifier.iosBounceClick(
         }
 }
 
+private fun Modifier.iosDashGlass(
+    shape: Shape,
+    tint: Color = Color(0x80101626),
+    borderColors: List<Color> = listOf(
+        Color(0x59FFFFFF),
+        Color(0x26A78BFA),
+        Color(0x3338BDF8)
+    )
+): Modifier = this
+    .clip(shape)
+    .background(tint)
+    .background(
+        Brush.verticalGradient(
+            colors = listOf(
+                Color(0x26FFFFFF),
+                Color(0x05FFFFFF),
+                Color(0x1293C5FD)
+            )
+        )
+    )
+    .border(
+        width = 1.dp,
+        brush = Brush.linearGradient(colors = borderColors),
+        shape = shape
+    )
+
 private object FocusJourneyStore {
     private const val PREFS = "threshold_prefs"
     private const val KEY_TOTAL_FOCUS_SEC = "total_focus_seconds"
@@ -227,7 +253,7 @@ private val SCENERY_WORLDS = listOf(
             WorldMilestone(1850, "WEST RIDGE", 0.66f),
             WorldMilestone(2960, "PEAK 1", 1.0f)
         ),
-        // Densely sampled along every S-bend of the painted dotted trail on world_1_sea_to_summit.png
+        // Densely traced along every S-curve of the dotted trail on world_1_sea_to_summit.png
         normalizedPath = listOf(
             0.174f to 0.456f, // River Mouth 0 M
             0.205f to 0.464f,
@@ -281,7 +307,6 @@ private val SCENERY_WORLDS = listOf(
             WorldMilestone(4480, "FROST PASS", 0.68f),
             WorldMilestone(5230, "PEAK 2", 1.0f)
         ),
-        // Densely sampled along the winding ridge path on world_2_night_climb.png
         normalizedPath = listOf(
             0.275f to 0.865f, // Cloudline Camp 2,960 M
             0.320f to 0.862f,
@@ -323,7 +348,6 @@ private val SCENERY_WORLDS = listOf(
             WorldMilestone(7140, "SKYWARD SPINE", 0.68f),
             WorldMilestone(8163, "SUMMIT", 1.0f)
         ),
-        // Densely sampled along the golden ridge switchbacks on world_3_golden_ridge.png
         normalizedPath = listOf(
             0.315f to 0.845f, // Sunset Col 5,230 M
             0.358f to 0.828f,
@@ -393,6 +417,12 @@ private fun ThresholdDashboardApp() {
     var sessionRemainingSec by remember { mutableIntStateOf(initialSync.second) }
     var totalFocusSeconds by remember { mutableLongStateOf(initialSync.third) }
 
+    // Sub-second fractional progress (0f..1f within current second) for ultra-smooth 60fps climbing
+    var subSecondFraction by remember { mutableFloatStateOf(0f) }
+
+    // Optional Trail Preview Scrub override (null = live real-time climb)
+    var previewProgressOverride by remember { mutableStateOf<Float?>(null) }
+
     var selectedWorldIndex by remember { mutableIntStateOf(FocusJourneyStore.getSelectedWorld(ctx)) }
     var presetMinutes by remember { mutableIntStateOf(FocusJourneyStore.getPresetMinutes(ctx)) }
     var brownNoiseEnabled by remember { mutableStateOf(false) }
@@ -458,24 +488,41 @@ private fun ThresholdDashboardApp() {
         }
     }
 
+    // Smooth 60fps sub-second ticker + exact 1-second persistence
     LaunchedEffect(isTimerRunning) {
-        while (isTimerRunning && sessionRemainingSec > 0) {
-            delay(1000L)
-            sessionRemainingSec -= 1
-            val prevWorldUnlocked = (totalFocusSeconds / FocusJourneyStore.SECONDS_PER_WORLD).toInt()
-            totalFocusSeconds = FocusJourneyStore.addFocusSeconds(ctx, 1L)
+        if (!isTimerRunning) {
+            subSecondFraction = 0f
+            return@LaunchedEffect
+        }
+        var lastSecondElapsed = SystemClock.elapsedRealtime()
+        while (isActive && isTimerRunning && sessionRemainingSec > 0) {
+            val now = SystemClock.elapsedRealtime()
+            val dtMs = (now - lastSecondElapsed).coerceAtLeast(0L)
+            if (dtMs >= 1000L) {
+                val wholeSecs = (dtMs / 1000L).toInt().coerceAtMost(sessionRemainingSec)
+                lastSecondElapsed += wholeSecs * 1000L
+                subSecondFraction = ((now - lastSecondElapsed) / 1000f).coerceIn(0f, 0.99f)
 
-            val newWorldUnlocked = (totalFocusSeconds / FocusJourneyStore.SECONDS_PER_WORLD).toInt()
-            if (newWorldUnlocked > prevWorldUnlocked && newWorldUnlocked in 0..2) {
-                selectedWorldIndex = newWorldUnlocked
-                FocusJourneyStore.setSelectedWorld(ctx, newWorldUnlocked)
-            }
+                sessionRemainingSec = (sessionRemainingSec - wholeSecs).coerceAtLeast(0)
+                val prevWorldUnlocked = (totalFocusSeconds / FocusJourneyStore.SECONDS_PER_WORLD).toInt()
+                totalFocusSeconds = FocusJourneyStore.addFocusSeconds(ctx, wholeSecs.toLong())
 
-            if (sessionRemainingSec <= 0) {
-                isTimerRunning = false
-                sessionRemainingSec = presetMinutes * 60
+                val newWorldUnlocked = (totalFocusSeconds / FocusJourneyStore.SECONDS_PER_WORLD).toInt()
+                if (newWorldUnlocked > prevWorldUnlocked && newWorldUnlocked in 0..2) {
+                    selectedWorldIndex = newWorldUnlocked
+                    FocusJourneyStore.setSelectedWorld(ctx, newWorldUnlocked)
+                }
+
+                if (sessionRemainingSec <= 0) {
+                    isTimerRunning = false
+                    subSecondFraction = 0f
+                    sessionRemainingSec = presetMinutes * 60
+                }
+                FocusJourneyStore.saveTimerState(ctx, isTimerRunning, sessionRemainingSec)
+            } else {
+                subSecondFraction = (dtMs / 1000f).coerceIn(0f, 0.99f)
             }
-            FocusJourneyStore.saveTimerState(ctx, isTimerRunning, sessionRemainingSec)
+            delay(32L) // ~30-60fps silky-smooth sub-second updates
         }
     }
 
@@ -534,6 +581,7 @@ private fun ThresholdDashboardApp() {
     }
 
     val unlockedWorldMax = (totalFocusSeconds / FocusJourneyStore.SECONDS_PER_WORLD).toInt().coerceIn(0, 2)
+    val exactTotalFocusFloat = totalFocusSeconds.toFloat() + subSecondFraction
 
     if (isFullScreen) {
         BackHandler { isFullScreen = false }
@@ -560,18 +608,21 @@ private fun ThresholdDashboardApp() {
         if (fullScreenActive) {
             FullScreenFocusView(
                 world = SCENERY_WORLDS[selectedWorldIndex.coerceIn(0, 2)],
-                totalFocusSeconds = totalFocusSeconds,
+                exactTotalFocusSec = exactTotalFocusFloat,
+                previewProgressOverride = previewProgressOverride,
                 sessionRemainingSec = sessionRemainingSec,
                 presetMinutes = presetMinutes,
                 isTimerRunning = isTimerRunning,
                 brownNoiseEnabled = brownNoiseEnabled,
                 onToggleBrownNoise = { brownNoiseEnabled = !brownNoiseEnabled },
                 onToggleTimer = {
+                    previewProgressOverride = null
                     isTimerRunning = !isTimerRunning
                     FocusJourneyStore.saveTimerState(ctx, isTimerRunning, sessionRemainingSec)
                 },
                 onResetTimer = {
                     isTimerRunning = false
+                    subSecondFraction = 0f
                     sessionRemainingSec = presetMinutes * 60
                     FocusJourneyStore.saveTimerState(ctx, false, sessionRemainingSec)
                 },
@@ -610,17 +661,17 @@ private fun ThresholdDashboardApp() {
                             )
                         }
 
-                        val totalHrs = totalFocusSeconds / 3600.0
-                        Surface(
-                            shape = RoundedCornerShape(999.dp),
-                            color = Color(0xFF101624),
-                            border = BorderStroke(
-                                1.dp,
-                                Brush.horizontalGradient(listOf(Color(0x6638BDF8), Color(0x66C084FC)))
-                            )
+                        val totalHrs = exactTotalFocusFloat / 3600.0
+                        Box(
+                            modifier = Modifier
+                                .iosDashGlass(
+                                    shape = RoundedCornerShape(999.dp),
+                                    tint = Color(0x80101624),
+                                    borderColors = listOf(Color(0x80FFFFFF), Color(0x6638BDF8), Color(0x66C084FC))
+                                )
+                                .padding(horizontal = 14.dp, vertical = 8.dp)
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(7.dp)
                             ) {
@@ -645,19 +696,22 @@ private fun ThresholdDashboardApp() {
                         enter = expandVertically(spring(dampingRatio = 0.85f, stiffness = 400f)) + fadeIn(),
                         exit = shrinkVertically() + fadeOut()
                     ) {
-                        Surface(
+                        Box(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(horizontal = 20.dp, vertical = 4.dp)
                                 .iosBounceClick {
                                     ctx.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-                                },
-                            shape = RoundedCornerShape(16.dp),
-                            color = Color(0x33F43F5E),
-                            border = BorderStroke(1.dp, Color(0x80FB7185))
+                                }
+                                .iosDashGlass(
+                                    shape = RoundedCornerShape(16.dp),
+                                    tint = Color(0x40F43F5E),
+                                    borderColors = listOf(Color(0x80FFFFFF), Color(0x99FB7185))
+                                )
+                                .padding(14.dp)
                         ) {
                             Row(
-                                modifier = Modifier.padding(14.dp),
+                                modifier = Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
@@ -713,14 +767,21 @@ private fun ThresholdDashboardApp() {
                     ) { tab ->
                         when (tab) {
                             0 -> FocusAscentTab(
-                                totalFocusSeconds = totalFocusSeconds,
+                                exactTotalFocusSec = exactTotalFocusFloat,
                                 unlockedWorldMax = unlockedWorldMax,
                                 selectedWorldIndex = selectedWorldIndex,
                                 onSelectWorld = { idx ->
+                                    selectedWorldIndex = idx
+                                    previewProgressOverride = null
                                     if (idx <= unlockedWorldMax) {
-                                        selectedWorldIndex = idx
                                         FocusJourneyStore.setSelectedWorld(ctx, idx)
                                     }
+                                },
+                                previewProgressOverride = previewProgressOverride,
+                                onPreviewProgressChange = { previewProgressOverride = it },
+                                onBoostHour = {
+                                    previewProgressOverride = null
+                                    totalFocusSeconds = FocusJourneyStore.addFocusSeconds(ctx, 3600L)
                                 },
                                 presetMinutes = presetMinutes,
                                 onSelectPreset = { mins ->
@@ -736,11 +797,13 @@ private fun ThresholdDashboardApp() {
                                 brownNoiseEnabled = brownNoiseEnabled,
                                 onToggleBrownNoise = { brownNoiseEnabled = !brownNoiseEnabled },
                                 onToggleTimer = {
+                                    previewProgressOverride = null
                                     isTimerRunning = !isTimerRunning
                                     FocusJourneyStore.saveTimerState(ctx, isTimerRunning, sessionRemainingSec)
                                 },
                                 onResetTimer = {
                                     isTimerRunning = false
+                                    subSecondFraction = 0f
                                     sessionRemainingSec = presetMinutes * 60
                                     FocusJourneyStore.saveTimerState(ctx, false, sessionRemainingSec)
                                 },
@@ -793,9 +856,10 @@ private fun IosSlidingSegmentedBar(
 ) {
     BoxWithConstraints(
         modifier = modifier
-            .clip(RoundedCornerShape(16.dp))
-            .background(Color(0xFF0E1320))
-            .border(1.dp, Color(0xFF1E273B), RoundedCornerShape(16.dp))
+            .iosDashGlass(
+                shape = RoundedCornerShape(16.dp),
+                tint = Color(0x800E1320)
+            )
             .padding(4.dp)
     ) {
         val tabWidth = maxWidth / items.size
@@ -810,13 +874,11 @@ private fun IosSlidingSegmentedBar(
                 .offset(x = indicatorOffset)
                 .width(tabWidth)
                 .height(38.dp)
-                .clip(RoundedCornerShape(12.dp))
-                .background(
-                    Brush.verticalGradient(
-                        listOf(Color(0xFF24324D), Color(0xFF1A2438))
-                    )
+                .iosDashGlass(
+                    shape = RoundedCornerShape(12.dp),
+                    tint = Color(0x9924324D),
+                    borderColors = listOf(Color(0x80FFFFFF), Color(0x4D93C5FD))
                 )
-                .border(1.dp, Color(0x33FFFFFF), RoundedCornerShape(12.dp))
         )
 
         Row(modifier = Modifier.fillMaxWidth()) {
@@ -852,7 +914,8 @@ private fun IosSlidingSegmentedBar(
 @Composable
 private fun FullScreenFocusView(
     world: SceneryWorld,
-    totalFocusSeconds: Long,
+    exactTotalFocusSec: Float,
+    previewProgressOverride: Float?,
     sessionRemainingSec: Int,
     presetMinutes: Int,
     isTimerRunning: Boolean,
@@ -862,13 +925,14 @@ private fun FullScreenFocusView(
     onResetTimer: () -> Unit,
     onExitFullScreen: () -> Unit
 ) {
-    val worldStartSec = world.index * FocusJourneyStore.SECONDS_PER_WORLD
-    val targetProgress = ((totalFocusSeconds - worldStartSec).coerceIn(0L, FocusJourneyStore.SECONDS_PER_WORLD)
-        .toFloat() / FocusJourneyStore.SECONDS_PER_WORLD.toFloat()).coerceIn(0f, 1f)
+    val worldStartSec = world.index * FocusJourneyStore.SECONDS_PER_WORLD.toFloat()
+    val liveProgress = ((exactTotalFocusSec - worldStartSec).coerceIn(0f, FocusJourneyStore.SECONDS_PER_WORLD.toFloat()) /
+        FocusJourneyStore.SECONDS_PER_WORLD.toFloat()).coerceIn(0f, 1f)
 
+    val effectiveTarget = (previewProgressOverride ?: liveProgress).coerceIn(0f, 1f)
     val smoothProgress by animateFloatAsState(
-        targetValue = targetProgress,
-        animationSpec = tween(durationMillis = 900, easing = FastOutSlowInEasing),
+        targetValue = effectiveTarget,
+        animationSpec = tween(durationMillis = 280, easing = LinearEasing),
         label = "fullSmoothProgress"
     )
 
@@ -887,7 +951,7 @@ private fun FullScreenFocusView(
         SceneryArtworkWithTrail(
             world = world,
             progress = smoothProgress,
-            isRunning = isTimerRunning,
+            isRunning = isTimerRunning || previewProgressOverride != null,
             modifier = Modifier.fillMaxSize()
         )
 
@@ -909,7 +973,11 @@ private fun FullScreenFocusView(
                 .padding(start = 36.dp, top = 32.dp)
         ) {
             Text(
-                text = if (isTimerRunning) "FOCUS" else "READY",
+                text = when {
+                    previewProgressOverride != null -> "TRAIL PREVIEW"
+                    isTimerRunning -> "FOCUS"
+                    else -> "READY"
+                },
                 color = Color(0xFFFDE68A),
                 fontSize = 13.sp,
                 fontWeight = FontWeight.Bold,
@@ -972,14 +1040,17 @@ private fun FullScreenFocusView(
             )
         }
 
+        // Tiny Cross ('✕') in the Upper-Right Corner
         Box(
             modifier = Modifier
                 .align(Alignment.TopEnd)
                 .padding(22.dp)
                 .size(34.dp)
-                .clip(CircleShape)
-                .background(Color(0x66090D16))
-                .border(1.dp, Color(0x4DFFFFFF), CircleShape)
+                .iosDashGlass(
+                    shape = CircleShape,
+                    tint = Color(0x66090D16),
+                    borderColors = listOf(Color(0x80FFFFFF), Color(0x33FFFFFF))
+                )
                 .iosBounceClick(scaleDown = 0.88f) { onExitFullScreen() },
             contentAlignment = Alignment.Center
         ) {
@@ -1003,21 +1074,25 @@ private fun FullScreenFocusView(
                 if (brownNoiseEnabled) Color(0x6610B981) else Color(0x66090D16),
                 label = "fsNoiseBg"
             )
-            Surface(
-                modifier = Modifier.iosBounceClick { onToggleBrownNoise() },
-                shape = RoundedCornerShape(999.dp),
-                color = noiseBg,
-                border = BorderStroke(
-                    1.dp,
-                    if (brownNoiseEnabled) Color(0xFF34D399) else Color(0x4DFFFFFF)
-                )
+            Box(
+                modifier = Modifier
+                    .iosBounceClick { onToggleBrownNoise() }
+                    .iosDashGlass(
+                        shape = RoundedCornerShape(999.dp),
+                        tint = noiseBg,
+                        borderColors = if (brownNoiseEnabled) {
+                            listOf(Color(0x99FFFFFF), Color(0xFF34D399))
+                        } else {
+                            listOf(Color(0x66FFFFFF), Color(0x26FFFFFF))
+                        }
+                    )
+                    .padding(horizontal = 14.dp, vertical = 8.dp)
             ) {
                 Text(
                     text = if (brownNoiseEnabled) "Brown Noise • ON" else "Brown Noise",
                     color = Color.White,
                     fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                    fontWeight = FontWeight.SemiBold
                 )
             }
 
@@ -1027,18 +1102,20 @@ private fun FullScreenFocusView(
                     enter = fadeIn(tween(200)) + scaleIn(initialScale = 0.85f, animationSpec = IosSpringSpec),
                     exit = fadeOut(tween(150)) + scaleOut(targetScale = 0.85f)
                 ) {
-                    Surface(
-                        modifier = Modifier.iosBounceClick { onResetTimer() },
-                        shape = RoundedCornerShape(14.dp),
-                        color = Color(0x4D090D16),
-                        border = BorderStroke(1.dp, Color(0x80FFFFFF))
+                    Box(
+                        modifier = Modifier
+                            .iosBounceClick { onResetTimer() }
+                            .iosDashGlass(
+                                shape = RoundedCornerShape(14.dp),
+                                tint = Color(0x59090D16)
+                            )
+                            .padding(horizontal = 16.dp, vertical = 11.dp)
                     ) {
                         Text(
                             text = "Reset",
                             color = Color.White,
                             fontSize = 13.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 11.dp)
+                            fontWeight = FontWeight.SemiBold
                         )
                     }
                 }
@@ -1074,10 +1151,13 @@ private fun FullScreenFocusView(
 
 @Composable
 private fun FocusAscentTab(
-    totalFocusSeconds: Long,
+    exactTotalFocusSec: Float,
     unlockedWorldMax: Int,
     selectedWorldIndex: Int,
     onSelectWorld: (Int) -> Unit,
+    previewProgressOverride: Float?,
+    onPreviewProgressChange: (Float?) -> Unit,
+    onBoostHour: () -> Unit,
     presetMinutes: Int,
     onSelectPreset: (Int) -> Unit,
     sessionRemainingSec: Int,
@@ -1089,13 +1169,14 @@ private fun FocusAscentTab(
     onEnterFullScreen: () -> Unit
 ) {
     val world = SCENERY_WORLDS[selectedWorldIndex.coerceIn(0, 2)]
-    val worldStartSec = selectedWorldIndex * FocusJourneyStore.SECONDS_PER_WORLD
-    val targetProgress = ((totalFocusSeconds - worldStartSec).coerceIn(0L, FocusJourneyStore.SECONDS_PER_WORLD)
-        .toFloat() / FocusJourneyStore.SECONDS_PER_WORLD.toFloat()).coerceIn(0f, 1f)
+    val worldStartSec = selectedWorldIndex * FocusJourneyStore.SECONDS_PER_WORLD.toFloat()
+    val liveProgress = ((exactTotalFocusSec - worldStartSec).coerceIn(0f, FocusJourneyStore.SECONDS_PER_WORLD.toFloat()) /
+        FocusJourneyStore.SECONDS_PER_WORLD.toFloat()).coerceIn(0f, 1f)
 
+    val effectiveTarget = (previewProgressOverride ?: liveProgress).coerceIn(0f, 1f)
     val smoothProgress by animateFloatAsState(
-        targetValue = targetProgress,
-        animationSpec = tween(durationMillis = 900, easing = FastOutSlowInEasing),
+        targetValue = effectiveTarget,
+        animationSpec = tween(durationMillis = 280, easing = LinearEasing),
         label = "cardSmoothProgress"
     )
 
@@ -1121,28 +1202,30 @@ private fun FocusAscentTab(
                 SCENERY_WORLDS.forEach { w ->
                     val unlocked = w.index <= unlockedWorldMax
                     val selected = w.index == selectedWorldIndex
-                    val borderColor by animateColorAsState(
-                        if (selected) w.accent else if (unlocked) Color(0xFF28344E) else Color(0xFF151B28),
-                        animationSpec = tween(250),
-                        label = "worldBorder"
-                    )
                     val cardBg by animateColorAsState(
-                        if (selected) Color(0xFF131B2E) else Color(0xFF0C101A),
+                        if (selected) Color(0x99162038) else Color(0x660C101A),
                         animationSpec = tween(250),
                         label = "worldBg"
                     )
-                    Surface(
+                    Box(
                         modifier = Modifier
                             .weight(1f)
-                            .iosBounceClick(enabled = unlocked) { onSelectWorld(w.index) },
-                        shape = RoundedCornerShape(16.dp),
-                        color = cardBg,
-                        border = BorderStroke(if (selected) 1.5.dp else 1.dp, borderColor)
+                            .iosBounceClick { onSelectWorld(w.index) }
+                            .iosDashGlass(
+                                shape = RoundedCornerShape(16.dp),
+                                tint = cardBg,
+                                borderColors = if (selected) {
+                                    listOf(Color(0x99FFFFFF), w.accent, w.accent.copy(alpha = 0.4f))
+                                } else {
+                                    listOf(Color(0x33FFFFFF), Color(0x1AFFFFFF))
+                                }
+                            )
+                            .padding(12.dp)
                     ) {
-                        Column(modifier = Modifier.padding(12.dp)) {
+                        Column {
                             Text(
                                 text = if (unlocked) "STAGE ${w.index + 1}" else "LOCKED • ${w.index * 12}H",
-                                color = if (unlocked) w.accent else Color(0xFF475569),
+                                color = if (unlocked) w.accent else Color(0xFF64748B),
                                 fontSize = 9.sp,
                                 fontWeight = FontWeight.Bold,
                                 letterSpacing = 1.sp
@@ -1150,7 +1233,7 @@ private fun FocusAscentTab(
                             Spacer(Modifier.height(3.dp))
                             Text(
                                 text = w.name,
-                                color = if (unlocked) Color.White else Color(0xFF64748B),
+                                color = if (unlocked || selected) Color.White else Color(0xFF94A3B8),
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.Bold,
                                 maxLines = 1,
@@ -1168,7 +1251,11 @@ private fun FocusAscentTab(
                     .fillMaxWidth()
                     .height(420.dp)
                     .clip(RoundedCornerShape(28.dp))
-                    .border(1.dp, Color(0xFF28354F), RoundedCornerShape(28.dp))
+                    .border(
+                        1.dp,
+                        Brush.linearGradient(listOf(Color(0x66FFFFFF), Color(0x26A78BFA), Color(0x3338BDF8))),
+                        RoundedCornerShape(28.dp)
+                    )
             ) {
                 Crossfade(
                     targetState = world,
@@ -1178,7 +1265,7 @@ private fun FocusAscentTab(
                     SceneryArtworkWithTrail(
                         world = activeWorld,
                         progress = smoothProgress,
-                        isRunning = isTimerRunning,
+                        isRunning = isTimerRunning || previewProgressOverride != null,
                         modifier = Modifier.fillMaxSize()
                     )
                 }
@@ -1201,7 +1288,11 @@ private fun FocusAscentTab(
                         .padding(24.dp)
                 ) {
                     Text(
-                        text = if (isTimerRunning) "FOCUS" else "READY",
+                        text = when {
+                            previewProgressOverride != null -> "TRAIL PREVIEW"
+                            isTimerRunning -> "FOCUS"
+                            else -> "READY"
+                        },
                         color = Color(0xFFFDE68A),
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Bold,
@@ -1274,30 +1365,36 @@ private fun FocusAscentTab(
                         if (brownNoiseEnabled) Color(0x6610B981) else Color(0x73090D16),
                         label = "cardNoiseBg"
                     )
-                    Surface(
-                        modifier = Modifier.iosBounceClick { onToggleBrownNoise() },
-                        shape = RoundedCornerShape(999.dp),
-                        color = noiseBg,
-                        border = BorderStroke(
-                            1.dp,
-                            if (brownNoiseEnabled) Color(0xFF34D399) else Color(0x4DFFFFFF)
-                        )
+                    Box(
+                        modifier = Modifier
+                            .iosBounceClick { onToggleBrownNoise() }
+                            .iosDashGlass(
+                                shape = RoundedCornerShape(999.dp),
+                                tint = noiseBg,
+                                borderColors = if (brownNoiseEnabled) {
+                                    listOf(Color(0x99FFFFFF), Color(0xFF34D399))
+                                } else {
+                                    listOf(Color(0x66FFFFFF), Color(0x26FFFFFF))
+                                }
+                            )
+                            .padding(horizontal = 12.dp, vertical = 7.dp)
                     ) {
                         Text(
                             text = if (brownNoiseEnabled) "Brown Noise • ON" else "Brown Noise",
                             color = Color.White,
                             fontSize = 11.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                            fontWeight = FontWeight.SemiBold
                         )
                     }
 
                     Box(
                         modifier = Modifier
                             .size(34.dp)
-                            .clip(CircleShape)
-                            .background(Color(0x73090D16))
-                            .border(1.dp, Color(0x4DFFFFFF), CircleShape)
+                            .iosDashGlass(
+                                shape = CircleShape,
+                                tint = Color(0x73090D16),
+                                borderColors = listOf(Color(0x80FFFFFF), Color(0x33FFFFFF))
+                            )
                             .iosBounceClick(scaleDown = 0.88f) { onEnterFullScreen() },
                         contentAlignment = Alignment.Center
                     ) {
@@ -1327,24 +1424,28 @@ private fun FocusAscentTab(
                         listOf(25, 50, 90).forEach { minsOption ->
                             val active = presetMinutes == minsOption
                             val chipBg by animateColorAsState(
-                                if (active) Color(0x4DFFFFFF) else Color(0x590F172A),
+                                if (active) Color(0x66FFFFFF) else Color(0x660F172A),
                                 label = "presetBg"
                             )
-                            Surface(
-                                modifier = Modifier.iosBounceClick { onSelectPreset(minsOption) },
-                                shape = RoundedCornerShape(10.dp),
-                                color = chipBg,
-                                border = BorderStroke(
-                                    1.dp,
-                                    if (active) Color.White else Color(0x40FFFFFF)
-                                )
+                            Box(
+                                modifier = Modifier
+                                    .iosBounceClick { onSelectPreset(minsOption) }
+                                    .iosDashGlass(
+                                        shape = RoundedCornerShape(10.dp),
+                                        tint = chipBg,
+                                        borderColors = if (active) {
+                                            listOf(Color.White, Color(0x80FFFFFF))
+                                        } else {
+                                            listOf(Color(0x4DFFFFFF), Color(0x1AFFFFFF))
+                                        }
+                                    )
+                                    .padding(horizontal = 11.dp, vertical = 7.dp)
                             ) {
                                 Text(
                                     text = "${minsOption}m",
                                     color = Color.White,
                                     fontSize = 12.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp)
+                                    fontWeight = FontWeight.SemiBold
                                 )
                             }
                         }
@@ -1356,18 +1457,20 @@ private fun FocusAscentTab(
                             enter = fadeIn(tween(200)) + scaleIn(initialScale = 0.85f, animationSpec = IosSpringSpec),
                             exit = fadeOut(tween(150)) + scaleOut(targetScale = 0.85f)
                         ) {
-                            Surface(
-                                modifier = Modifier.iosBounceClick { onResetTimer() },
-                                shape = RoundedCornerShape(14.dp),
-                                color = Color(0x4D090D16),
-                                border = BorderStroke(1.dp, Color(0x80FFFFFF))
+                            Box(
+                                modifier = Modifier
+                                    .iosBounceClick { onResetTimer() }
+                                    .iosDashGlass(
+                                        shape = RoundedCornerShape(14.dp),
+                                        tint = Color(0x59090D16)
+                                    )
+                                    .padding(horizontal = 14.dp, vertical = 10.dp)
                             ) {
                                 Text(
                                     text = "Reset",
                                     color = Color.White,
                                     fontSize = 13.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                                    fontWeight = FontWeight.SemiBold
                                 )
                             }
                         }
@@ -1401,24 +1504,98 @@ private fun FocusAscentTab(
             }
         }
 
+        // Checkpoints + Interactive Dotted-Path Scrub Preview Card
         item {
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(22.dp),
-                color = Color(0xFF0D121D),
-                border = BorderStroke(1.dp, Color(0xFF1E2638))
-            ) {
-                Column(
-                    modifier = Modifier.padding(18.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Text(
-                        text = "${world.name.uppercase()} CHECKPOINTS",
-                        color = world.accent,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 1.2.sp
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .iosDashGlass(
+                        shape = RoundedCornerShape(22.dp),
+                        tint = Color(0x800D121D)
                     )
+                    .padding(18.dp)
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "${world.name.uppercase()} CHECKPOINTS",
+                            color = world.accent,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 1.2.sp
+                        )
+
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            if (previewProgressOverride != null) {
+                                Box(
+                                    modifier = Modifier
+                                        .iosBounceClick { onPreviewProgressChange(null) }
+                                        .iosDashGlass(
+                                            shape = RoundedCornerShape(8.dp),
+                                            tint = Color(0x4D34D399)
+                                        )
+                                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                                ) {
+                                    Text(
+                                        text = "Return Live",
+                                        color = Color(0xFF6EE7B7),
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .iosBounceClick { onBoostHour() }
+                                    .iosDashGlass(
+                                        shape = RoundedCornerShape(8.dp),
+                                        tint = Color(0x4D3B82F6)
+                                    )
+                                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                            ) {
+                                Text(
+                                    text = "+1h Climb",
+                                    color = Color(0xFF93C5FD),
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                    }
+
+                    // Interactive Trail Scrub Slider so you can smoothly glide along the entire dotted path anytime
+                    Column {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = "Scrub Dotted Trail Path",
+                                color = Color(0xFF94A3B8),
+                                fontSize = 11.sp
+                            )
+                            Text(
+                                text = "${(smoothProgress * 100).toInt()}% • ${formatMeters(liveAltitude)}",
+                                color = world.accent,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                        Slider(
+                            value = smoothProgress,
+                            onValueChange = { onPreviewProgressChange(it) },
+                            colors = SliderDefaults.colors(
+                                thumbColor = Color.White,
+                                activeTrackColor = world.accent,
+                                inactiveTrackColor = Color(0x33FFFFFF)
+                            )
+                        )
+                    }
+
                     world.milestones.forEach { m ->
                         val reached = smoothProgress >= m.fraction
                         Row(
@@ -1547,7 +1724,7 @@ private fun SceneryArtworkWithTrail(
             val controlPoints = world.normalizedPath.map { (nx, ny) ->
                 Offset(offsetX + nx * drawnW, offsetY + ny * drawnH)
             }
-            val smoothCurvePoints = buildCatmullRomCurve(controlPoints, subdivisionsPerSegment = 10)
+            val smoothCurvePoints = buildCatmullRomCurve(controlPoints, subdivisionsPerSegment = 12)
             drawActiveClimbOverlay(
                 points = smoothCurvePoints,
                 progress = progress,
@@ -1559,13 +1736,9 @@ private fun SceneryArtworkWithTrail(
     }
 }
 
-/**
- * Subdivides waypoints into a smooth Catmull-Rom spline so the glowing trail and climber dot
- * hug every curve of the painted dotted trail seamlessly.
- */
 private fun buildCatmullRomCurve(
     waypoints: List<Offset>,
-    subdivisionsPerSegment: Int = 10
+    subdivisionsPerSegment: Int = 12
 ): List<Offset> {
     if (waypoints.size < 2) return waypoints
     val result = ArrayList<Offset>((waypoints.size - 1) * subdivisionsPerSegment + 1)
@@ -1901,7 +2074,6 @@ private fun DrawScope.drawActiveClimbOverlay(
 ) {
     if (points.size < 2) return
 
-    // Arc-length cumulative distances so the glowing trail & marker travel uniformly along curves
     val cumDist = FloatArray(points.size)
     var totalLen = 0f
     for (i in 1 until points.size) {
@@ -1938,8 +2110,8 @@ private fun DrawScope.drawActiveClimbOverlay(
         }
         drawPath(
             path = completedPath,
-            color = trailColor.copy(alpha = 0.30f),
-            style = Stroke(width = 13f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+            color = trailColor.copy(alpha = 0.32f),
+            style = Stroke(width = 14f, cap = StrokeCap.Round, join = StrokeJoin.Round)
         )
         drawPath(
             path = completedPath,
@@ -2016,19 +2188,23 @@ private fun BlockedAppsTab(
                     }
                 }
 
-                Surface(
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .iosBounceClick(scaleDown = 0.98f) { onTogglePackage(app.packageName) },
-                    shape = RoundedCornerShape(16.dp),
-                    color = if (isBlocked) Color(0xFF131B2E) else Color(0xFF0C101A),
-                    border = BorderStroke(
-                        1.dp,
-                        if (isBlocked) Color(0xFF3B82F6) else Color(0xFF1A2233)
-                    )
+                        .iosBounceClick(scaleDown = 0.98f) { onTogglePackage(app.packageName) }
+                        .iosDashGlass(
+                            shape = RoundedCornerShape(16.dp),
+                            tint = if (isBlocked) Color(0x99131B2E) else Color(0x660C101A),
+                            borderColors = if (isBlocked) {
+                                listOf(Color(0x80FFFFFF), Color(0xFF3B82F6))
+                            } else {
+                                listOf(Color(0x26FFFFFF), Color(0x14FFFFFF))
+                            }
+                        )
+                        .padding(14.dp)
                 ) {
                     Row(
-                        modifier = Modifier.padding(14.dp),
+                        modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
@@ -2087,16 +2263,16 @@ private fun AiMemoryTab(
         contentPadding = PaddingValues(top = 8.dp, bottom = 28.dp)
     ) {
         item {
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(22.dp),
-                color = Color(0xFF0D121D),
-                border = BorderStroke(1.dp, Color(0xFF1E2638))
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .iosDashGlass(
+                        shape = RoundedCornerShape(22.dp),
+                        tint = Color(0x800D121D)
+                    )
+                    .padding(18.dp)
             ) {
-                Column(
-                    modifier = Modifier.padding(18.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text(
                         text = "GATEKEEPER SETTINGS",
                         color = Color(0xFF93C5FD),
@@ -2144,66 +2320,66 @@ private fun AiMemoryTab(
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         listOf("Balanced", "Strict", "Ruthless").forEach { level ->
                             val active = strictness == level
-                            Surface(
+                            Box(
                                 modifier = Modifier
                                     .weight(1f)
-                                    .iosBounceClick { onStrictnessChange(level) },
-                                shape = RoundedCornerShape(12.dp),
-                                color = if (active) Color(0xFF2563EB) else Color(0xFF131A29),
-                                border = BorderStroke(
-                                    1.dp,
-                                    if (active) Color(0xFF93C5FD) else Color(0xFF263147)
-                                )
-                            ) {
-                                Box(
-                                    modifier = Modifier.padding(vertical = 10.dp),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text(
-                                        text = level,
-                                        color = Color.White,
-                                        fontSize = 13.sp,
-                                        fontWeight = FontWeight.SemiBold
+                                    .iosBounceClick { onStrictnessChange(level) }
+                                    .iosDashGlass(
+                                        shape = RoundedCornerShape(12.dp),
+                                        tint = if (active) Color(0xCC2563EB) else Color(0x80131A29),
+                                        borderColors = if (active) {
+                                            listOf(Color(0x99FFFFFF), Color(0xFF93C5FD))
+                                        } else {
+                                            listOf(Color(0x33FFFFFF), Color(0x1AFFFFFF))
+                                        }
                                     )
-                                }
+                                    .padding(vertical = 10.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = level,
+                                    color = Color.White,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
                             }
                         }
                     }
 
-                    Surface(
+                    Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .iosBounceClick { onSave() },
-                        shape = RoundedCornerShape(14.dp),
-                        color = Color(0xFF3B82F6)
-                    ) {
-                        Box(
-                            modifier = Modifier.padding(vertical = 13.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = if (savedBanner) "Saved ✓" else "Save Configuration",
-                                color = Color.White,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 14.sp
+                            .iosBounceClick { onSave() }
+                            .iosDashGlass(
+                                shape = RoundedCornerShape(14.dp),
+                                tint = Color(0xCC3B82F6),
+                                borderColors = listOf(Color(0xB3FFFFFF), Color(0x8093C5FD))
                             )
-                        }
+                            .padding(vertical = 13.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = if (savedBanner) "Saved ✓" else "Save Configuration",
+                            color = Color.White,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 14.sp
+                        )
                     }
                 }
             }
         }
 
         item {
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(22.dp),
-                color = Color(0xFF0D121D),
-                border = BorderStroke(1.dp, Color(0xFF1E2638))
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .iosDashGlass(
+                        shape = RoundedCornerShape(22.dp),
+                        tint = Color(0x800D121D)
+                    )
+                    .padding(18.dp)
             ) {
-                Column(
-                    modifier = Modifier.padding(18.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
                         text = "RECENT EXCUSE MEMORY",
                         color = Color(0xFFA78BFA),
